@@ -597,7 +597,7 @@ def _windows_pipe_available(stream: BinaryIO) -> int:
 
     available = ctypes.c_ulong()
     kernel32 = cast(Any, ctypes).windll.kernel32
-    handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+    handle = ctypes.c_void_p(cast(Any, msvcrt).get_osfhandle(stream.fileno()))
     succeeded = kernel32.PeekNamedPipe(
         handle,
         None,
