@@ -40,7 +40,7 @@ a plugin can implement the JSON-lines contract without using anything here.
 - `plugins/audiobookshelf`: an intentionally out-of-core client that browses
   an Audiobookshelf-compatible library, controls playback through a private
   local mpv IPC channel, and synchronizes listening progress. Credentials stay
-  in the inherited environment and catalog/network work stays off the UI loop.
+  in the plugin process and catalog/network work stays off the UI loop.
 
 The terminal uses native ConPTY through `pywinpty` on Windows and a POSIX PTY
 through `ptyprocess` on Linux and macOS. PTY output never writes to Mirador's
@@ -141,15 +141,11 @@ engines, chapters, speed controls, and sleep timers should not become Mirador
 dependencies. The external-panel boundary still lets the result look and
 behave like a native dashboard panel.
 
-Install [mpv](https://mpv.io/) separately and make it available on `PATH`, then
-provide either a token or username/password through environment variables. Do
-not put credentials in Mirador's TOML.
-
-```powershell
-$absCredential = Get-Credential -UserName "listener"
-$env:MIRADOR_AUDIOBOOKSHELF_USERNAME = $absCredential.UserName
-$env:MIRADOR_AUDIOBOOKSHELF_PASSWORD = $absCredential.GetNetworkCredential().Password
-```
+Install [mpv](https://mpv.io/) separately and make it available on `PATH`.
+The panel presents its own username/password form; the password and returned
+token remain in the plugin process and are never saved. An inherited
+`MIRADOR_AUDIOBOOKSHELF_TOKEN` is an optional unattended alternative. Do not
+put credentials in Mirador's TOML.
 
 ```toml
 [[plugins]]

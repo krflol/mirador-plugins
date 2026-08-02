@@ -95,6 +95,9 @@ class AudiobookshelfPlugin(Plugin):
         self._query = ""
         self._searching = False
         self._query_before_search = ""
+        self._login_field = "username"
+        self._login_username = ""
+        self._login_password = ""
         self._columns = 80
         self._rows = 24
         self._active: ActiveBook | None = None
@@ -131,7 +134,12 @@ class AudiobookshelfPlugin(Plugin):
         )
         self._worker.start()
         self._publisher.start()
-        self._enqueue("catalog", self._bootstrap)
+        token = self._settings.token(self._environment)
+        if token:
+            self._enqueue("catalog", lambda: self._bootstrap(token, None))
+        else:
+            with self._lock:
+                self._phase = "login"
         self._request_frame()
 
     def on_resize(self, columns: int, rows: int) -> None:
@@ -144,6 +152,10 @@ class AudiobookshelfPlugin(Plugin):
     def on_key(self, event: KeyEvent) -> None:
         with self._lock:
             searching = self._searching
+            phase = self._phase
+        if phase in {"login", "authenticating"}:
+            self._login_key(event)
+            return
         if searching:
             self._search_key(event)
             return
@@ -201,6 +213,20 @@ class AudiobookshelfPlugin(Plugin):
 
     def on_paste(self, text: str) -> None:
         with self._lock:
+            if self._phase == "login":
+                if self._login_field == "username":
+                    self._login_username = _credential_text(
+                        self._login_username + text,
+                        limit=128,
+                    )
+                else:
+                    self._login_password = _credential_text(
+                        self._login_password + text,
+                        limit=1_024,
+                    )
+                self._error = None
+                self._request_frame()
+                return
             if not self._searching:
                 return
             self._query = _search_text(self._query + text)
@@ -217,11 +243,13 @@ class AudiobookshelfPlugin(Plugin):
         now = time.monotonic()
         with self._lock:
             settings = self._settings
+            phase = self._phase
             playback = self._playback
             active = self._active
             sleep_deadline = self._sleep_deadline
             due_refresh = (
                 settings is not None
+                and phase == "ready"
                 and now - self._last_catalog_refresh >= settings.refresh_seconds
             )
             due_progress = (
@@ -268,16 +296,8 @@ class AudiobookshelfPlugin(Plugin):
         except queue.Full:
             pass
 
-    def _bootstrap(self) -> None:
+    def _bootstrap(self, token: str, default_library: str | None) -> None:
         settings, api = self._requirements()
-        credentials = settings.credentials(self._environment)
-        if credentials.token:
-            token = credentials.token
-            default_library = None
-        else:
-            login = api.login(credentials.username or "", credentials.password or "")
-            token = login.token
-            default_library = login.default_library_id
         libraries = api.libraries(token)
         if not libraries:
             raise ApiError("Audiobookshelf returned no audiobook libraries")
@@ -296,6 +316,7 @@ class AudiobookshelfPlugin(Plugin):
             self._books = _ordered_books(books)
             self._selected = 0
             self._phase = "ready"
+            self._login_password = ""
             self._error = None
             self._notice = None
             self._last_catalog_refresh = time.monotonic()
@@ -317,6 +338,11 @@ class AudiobookshelfPlugin(Plugin):
             else:
                 self._save_state(pending=None)
 
+    def _authenticate(self, username: str, password: str) -> None:
+        _, api = self._requirements()
+        login = api.login(username, password)
+        self._bootstrap(login.token, login.default_library_id)
+
     def _refresh(self, *, quiet: bool = False) -> None:
         with self._lock:
             if not quiet:
@@ -325,7 +351,9 @@ class AudiobookshelfPlugin(Plugin):
             libraries = self._libraries
             index = self._library_index
         if token is None or not libraries:
-            self._enqueue("catalog", self._bootstrap)
+            with self._lock:
+                self._phase = "login"
+                self._login_field = "username" if not self._login_username else "password"
         else:
             library_id = libraries[index].id
             self._enqueue("catalog", lambda: self._load_library(library_id))
@@ -696,6 +724,64 @@ class AudiobookshelfPlugin(Plugin):
             self._clamp_selection()
         self._request_frame()
 
+    def _login_key(self, event: KeyEvent) -> None:
+        with self._lock:
+            if self._phase != "login":
+                return
+            field = self._login_field
+            if event.key in {"Tab", "Up", "Down"}:
+                self._login_field = "password" if field == "username" else "username"
+            elif event.key == "Enter":
+                if field == "username":
+                    self._login_field = "password"
+                else:
+                    self._submit_login_locked()
+            elif event.key == "Backspace":
+                if field == "username":
+                    self._login_username = self._login_username[:-1]
+                else:
+                    self._login_password = self._login_password[:-1]
+                self._error = None
+            elif event.key in {"Ctrl+u", "Ctrl+U"}:
+                if field == "username":
+                    self._login_username = ""
+                else:
+                    self._login_password = ""
+                self._error = None
+            elif event.text and not {"Ctrl", "Alt"}.intersection(event.modifiers):
+                if field == "username":
+                    self._login_username = _credential_text(
+                        self._login_username + event.text,
+                        limit=128,
+                    )
+                else:
+                    self._login_password = _credential_text(
+                        self._login_password + event.text,
+                        limit=1_024,
+                    )
+                self._error = None
+            else:
+                return
+        self._request_frame()
+
+    def _submit_login_locked(self) -> None:
+        username = self._login_username.strip()
+        password = self._login_password
+        if not username:
+            self._login_field = "username"
+            self._error = "Enter your Audiobookshelf username"
+            return
+        if not password:
+            self._login_field = "password"
+            self._error = "Enter your Audiobookshelf password"
+            return
+        self._phase = "authenticating"
+        self._error = None
+        self._login_password = ""
+        if not self._enqueue("login", lambda: self._authenticate(username, password)):
+            self._phase = "login"
+            self._login_field = "password"
+
     def _move_selection(self, amount: int) -> None:
         with self._lock:
             books = self._visible_books()
@@ -792,11 +878,26 @@ class AudiobookshelfPlugin(Plugin):
             selected = self._selected
             query = self._query
             searching = self._searching
+            login_field = self._login_field
+            login_username = self._login_username
+            login_password = self._login_password
+            server = self._settings.server if self._settings is not None else ""
             active = self._active
             playback = self._playback
             sleep_deadline = self._sleep_deadline
             total_books = len(self._books)
             catalog_loading = "catalog" in self._job_tags
+
+        if phase in {"login", "authenticating"}:
+            return _login_frame(
+                columns=columns,
+                server=server,
+                username=login_username,
+                password=login_password,
+                field=login_field,
+                authenticating=phase == "authenticating",
+                error=error,
+            )
 
         lines: list[Line] = []
         if active is None:
@@ -926,7 +1027,14 @@ class AudiobookshelfPlugin(Plugin):
         with self._lock:
             self._error = _friendly_error(error)
             self._notice = None
-            if self._phase == "starting":
+            if self._phase == "authenticating" or (
+                isinstance(error, ApiError) and error.status == 401
+            ):
+                self._token = None
+                self._phase = "login"
+                self._login_field = "password" if self._login_username else "username"
+                self._login_password = ""
+            elif self._phase == "starting":
                 self._phase = "error"
         self._request_frame()
 
@@ -944,6 +1052,74 @@ class AudiobookshelfPlugin(Plugin):
         if self._player is None:
             raise RuntimeError("Audiobookshelf player has not started")
         return self._player
+
+
+def _login_frame(
+    *,
+    columns: int,
+    server: str,
+    username: str,
+    password: str,
+    field: str,
+    authenticating: bool,
+    error: str | None,
+) -> Frame:
+    lines = [
+        Line.text("Sign in to Audiobookshelf", fg="theme:label", bold=True),
+        Line.text(_fit(server, columns), fg="theme:muted"),
+        Line.text(
+            "Credentials remain in this plugin process and are never saved.", fg="theme:muted"
+        ),
+        Line.text(""),
+    ]
+    if authenticating:
+        lines.append(Line.text("Signing in…", fg="theme:accent", bold=True))
+        input_policy = InputPolicy(capture=True)
+        bindings: tuple[Binding, ...] = ()
+    else:
+        lines.extend(
+            (
+                _login_field_line(
+                    "Username",
+                    username,
+                    selected=field == "username",
+                    columns=columns,
+                ),
+                _login_field_line(
+                    "Password",
+                    "•" * len(password),
+                    selected=field == "password",
+                    columns=columns,
+                ),
+            )
+        )
+        if error:
+            lines.extend((Line.text(""), Line.text(_fit(error, columns), fg="theme:error")))
+        input_policy = InputPolicy(capture=True, paste=True)
+        bindings = (
+            Binding("Tab", "field"),
+            Binding("Enter", "next / sign in", True),
+            Binding("Ctrl+U", "clear"),
+        )
+    return Frame(
+        title="Audiobookshelf",
+        counter="signing in" if authenticating else "login",
+        lines=tuple(lines),
+        bindings=bindings,
+        input=input_policy,
+    )
+
+
+def _login_field_line(label: str, value: str, *, selected: bool, columns: int) -> Line:
+    prefix = "›" if selected else " "
+    available = max(1, columns - len(label) - 4)
+    shown = _fit(value, available) if value else " "
+    return Line.from_spans(
+        Span(
+            f"{prefix} {label}: ", fg="theme:accent" if selected else "theme:label", bold=selected
+        ),
+        Span(shown, reversed=selected),
+    )
 
 
 def _ordered_books(books: Sequence[Book]) -> tuple[Book, ...]:
@@ -1029,6 +1205,12 @@ def _search_text(value: str) -> str:
     return " ".join(clean.split())[:120]
 
 
+def _credential_text(value: str, *, limit: int) -> str:
+    return "".join(
+        character for character in value if not unicodedata.category(character).startswith("C")
+    )[:limit]
+
+
 def _watch_text(value: str) -> str:
     clean = " ".join(value.split()) or "Finished an audiobook"
     while len(clean.encode("utf-8")) > 1_024:
@@ -1039,7 +1221,7 @@ def _watch_text(value: str) -> str:
 def _friendly_error(error: object) -> str:
     if isinstance(error, ApiError):
         if error.status == 401:
-            return "Audiobookshelf rejected the configured credentials"
+            return "Audiobookshelf rejected those credentials"
         if error.status == 404:
             return "That audiobook is no longer available"
     return " ".join(str(error).split())[:500] or "Audiobookshelf operation failed"

@@ -1,4 +1,4 @@
-"""Validated plugin configuration with environment-only credentials."""
+"""Validated plugin configuration that never accepts secrets from TOML."""
 
 from __future__ import annotations
 
@@ -16,18 +16,9 @@ ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 
 
 @dataclass(frozen=True, slots=True)
-class Credentials:
-    token: str | None
-    username: str | None
-    password: str | None
-
-
-@dataclass(frozen=True, slots=True)
 class Settings:
     server: str
     token_env: str
-    username_env: str
-    password_env: str
     mpv_command: tuple[str, ...]
     refresh_seconds: int
     catalog_limit: int
@@ -42,7 +33,7 @@ class Settings:
             names = ", ".join(f"`{name}`" for name in forbidden)
             raise ValueError(
                 f"Audiobookshelf credentials cannot be stored in plugin config ({names}); "
-                "use the environment variable settings instead"
+                "use the in-panel login or token environment setting instead"
             )
         server = config.get("server")
         if not isinstance(server, str):
@@ -61,14 +52,6 @@ class Settings:
             token_env=_environment_name(
                 config.get("token_env", "MIRADOR_AUDIOBOOKSHELF_TOKEN"),
                 "token_env",
-            ),
-            username_env=_environment_name(
-                config.get("username_env", "MIRADOR_AUDIOBOOKSHELF_USERNAME"),
-                "username_env",
-            ),
-            password_env=_environment_name(
-                config.get("password_env", "MIRADOR_AUDIOBOOKSHELF_PASSWORD"),
-                "password_env",
             ),
             mpv_command=_argv(config.get("mpv_command", ["mpv"])),
             refresh_seconds=_integer(
@@ -95,19 +78,9 @@ class Settings:
             state_file=state_file.resolve(),
         )
 
-    def credentials(self, environment: Mapping[str, str] | None = None) -> Credentials:
+    def token(self, environment: Mapping[str, str] | None = None) -> str | None:
         selected = os.environ if environment is None else environment
-        token = selected.get(self.token_env) or None
-        username = selected.get(self.username_env) or None
-        password = selected.get(self.password_env) or None
-        if token:
-            return Credentials(token=token, username=username, password=password)
-        if not username or not password:
-            raise ValueError(
-                "Audiobookshelf credentials are missing; set "
-                f"{self.token_env}, or both {self.username_env} and {self.password_env}"
-            )
-        return Credentials(token=None, username=username, password=password)
+        return selected.get(self.token_env) or None
 
 
 def _environment_name(value: Any, name: str) -> str:

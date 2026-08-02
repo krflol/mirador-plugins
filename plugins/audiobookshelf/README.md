@@ -26,17 +26,18 @@ python -m venv .venv
 
 Use `.venv/bin/python` and forward-slash paths on macOS or Linux.
 
-## Credentials
+## Sign in
 
-Credentials are read only from the inherited environment. The defaults are:
+The panel opens with a username/password form. `Tab` changes fields, `Enter`
+moves to the password field or signs in, and typing or paste works in either
+field. The password is masked, cleared after submission, and never written to
+plugin state or Mirador config. A rejected login returns to the form with the
+password empty.
 
-- `MIRADOR_AUDIOBOOKSHELF_TOKEN`, or
-- both `MIRADOR_AUDIOBOOKSHELF_USERNAME` and
-  `MIRADOR_AUDIOBOOKSHELF_PASSWORD`.
-
-The token or password is never written to plugin state. Direct `token`,
-`username`, and `password` configuration keys are rejected so the main Mirador
-config remains safe to share.
+For an unattended launch, an existing access token may instead be inherited
+through `MIRADOR_AUDIOBOOKSHELF_TOKEN`. Direct `token`, `username`, and
+`password` configuration keys are rejected so the main Mirador config remains
+safe to share.
 
 ## Mirador configuration
 
@@ -61,6 +62,8 @@ picker. A declaration alone does not start the process.
 
 ## Controls
 
+- On the login form, `Tab` changes fields, `Enter` advances or signs in, and
+  `Ctrl+U` clears the active field.
 - `Up`/`Down`, `j`/`k`, page and edge keys navigate the catalog.
 - `[`/`]` switch audiobook libraries.
 - `/` searches the loaded catalog; paste is accepted only while searching.

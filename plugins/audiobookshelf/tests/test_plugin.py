@@ -5,6 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
+from mirador_audiobookshelf.api import ApiError
 from mirador_audiobookshelf.models import (
     AudioTrack,
     Book,
@@ -173,10 +174,7 @@ class PluginTests(unittest.TestCase):
         self.plugin = Harness(
             self.api,
             player_factory,
-            {
-                "MIRADOR_AUDIOBOOKSHELF_USERNAME": "listener",
-                "MIRADOR_AUDIOBOOKSHELF_PASSWORD": "password",
-            },
+            {},
         )
         self.plugin.on_start(
             {
@@ -186,6 +184,13 @@ class PluginTests(unittest.TestCase):
             self.temporary.name,
         )
         self.addCleanup(self.plugin.on_shutdown)
+        wait_for(lambda: self.plugin._phase == "login")
+        self.login_frame = self.plugin._snapshot()
+        self.plugin.on_paste("listener")
+        self.key("Tab")
+        self.plugin.on_paste("password")
+        self.password_frame = self.plugin._snapshot()
+        self.key("Enter")
         wait_for(lambda: self.plugin._phase == "ready")
 
     def key(self, key, text=None, modifiers=()):
@@ -193,6 +198,11 @@ class PluginTests(unittest.TestCase):
 
     def test_catalog_is_background_loaded_and_input_remains_host_bounded(self):
         self.assertEqual(self.api.login_calls, [("listener", "password")])
+        self.assertTrue(self.login_frame.input.capture)
+        self.assertTrue(self.login_frame.input.paste)
+        self.assertFalse(self.login_frame.input.interrupt)
+        self.assertNotIn("password", repr(self.password_frame))
+        self.assertIn("••••••••", repr(self.password_frame))
         self.assertEqual(self.plugin._books[0].title, "Continue This")
         frame = self.plugin._snapshot()
         self.assertIn("Enter", frame.input.keys)
@@ -253,6 +263,26 @@ class SettingsAndStateTests(unittest.TestCase):
                 {"server": "http://books.test", "password": "do-not-store"},
                 ".",
             )
+
+    def test_token_environment_is_optional(self):
+        settings = Settings.from_config({"server": "http://books.test"}, ".")
+        self.assertIsNone(settings.token({}))
+        self.assertEqual(
+            settings.token({"MIRADOR_AUDIOBOOKSHELF_TOKEN": "token"}),
+            "token",
+        )
+
+    def test_rejected_login_returns_to_form_and_clears_password(self):
+        plugin = AudiobookshelfPlugin()
+        plugin._phase = "authenticating"
+        plugin._login_username = "listener"
+        plugin._login_password = "must-not-survive"
+
+        plugin._set_error(ApiError("denied", status=401))
+
+        self.assertEqual(plugin._phase, "login")
+        self.assertEqual(plugin._login_field, "password")
+        self.assertEqual(plugin._login_password, "")
 
     def test_pending_progress_round_trips_without_a_credential(self):
         with tempfile.TemporaryDirectory() as directory:
