@@ -45,9 +45,7 @@ class AudiobookshelfApi:
 
     def login(self, username: str, password: str) -> Login:
         if not username.strip() or not password:
-            raise ApiError(
-                "Audiobookshelf username and password environment variables are required"
-            )
+            raise ApiError("Audiobookshelf username and password are required")
         return parse_login(
             self._request(
                 "POST",
@@ -185,17 +183,22 @@ class AudiobookshelfApi:
         if split.scheme:
             if split.scheme not in {"http", "https"} or not split.hostname:
                 raise ApiError("the server returned an unsupported audio URL")
+            if split.username or split.password:
+                raise ApiError("the server returned an audio URL with embedded credentials")
             if _origin(split) != _origin(urllib.parse.urlsplit(self.server)):
                 raise ApiError("the server returned a cross-origin audio URL")
             absolute = value
+        elif split.netloc:
+            raise ApiError("the server returned an unsupported audio URL")
         else:
             absolute = self._url(value)
         parsed = urllib.parse.urlsplit(absolute)
+        path = _quote_url_path(parsed.path)
         parameters = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
         parameters = [(key, item) for key, item in parameters if key != "token"]
         parameters.append(("token", token))
         return urllib.parse.urlunsplit(
-            (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(parameters), "")
+            (parsed.scheme, parsed.netloc, path, urllib.parse.urlencode(parameters), "")
         )
 
     def _request(
@@ -297,6 +300,18 @@ def _catalog_total(value: Any) -> int | None:
     if isinstance(total, bool) or not isinstance(total, int) or total < 0:
         return None
     return min(total, 1_000_000)
+
+
+def _quote_url_path(value: str) -> str:
+    hexadecimal = frozenset("0123456789abcdefABCDEF")
+    for index, character in enumerate(value):
+        if character == "%" and (
+            index + 2 >= len(value)
+            or value[index + 1] not in hexadecimal
+            or value[index + 2] not in hexadecimal
+        ):
+            raise ApiError("the server returned an invalid audio URL")
+    return urllib.parse.quote(value, safe="/%:@!$&'()*+,;=-._~")
 
 
 def _error_message(encoded: bytes) -> str:

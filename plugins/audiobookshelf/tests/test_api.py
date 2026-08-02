@@ -178,7 +178,7 @@ class ApiTests(unittest.TestCase):
     def test_stream_token_is_encoded_and_replaces_an_old_token(self):
         result = self.api.stream_url(
             "a token with spaces",
-            "/api/items/book-1/file/audio?token=old&quality=original",
+            "/api/items/book-1/file/Part One.m4b?token=old&quality=original",
         )
         parsed = urllib.parse.urlsplit(result)
         values = urllib.parse.parse_qs(parsed.query)
@@ -186,10 +186,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(values["token"], ["a token with spaces"])
         self.assertEqual(values["quality"], ["original"])
         self.assertNotIn("old", result)
+        self.assertIn("Part%20One.m4b", result)
+        self.assertIn(
+            "Part%20Two.m4b",
+            self.api.stream_url("secret", "/audio/Part%20Two.m4b"),
+        )
 
     def test_access_token_is_never_attached_to_a_cross_origin_stream(self):
         with self.assertRaisesRegex(ApiError, "cross-origin"):
             self.api.stream_url("secret", "https://attacker.example/audio.m4b")
+        with self.assertRaisesRegex(ApiError, "embedded credentials"):
+            self.api.stream_url("secret", f"http://user:pass@{self.api.server[7:]}/audio.m4b")
 
     def test_server_urls_are_normalized_without_accepting_embedded_credentials(self):
         self.assertEqual(
