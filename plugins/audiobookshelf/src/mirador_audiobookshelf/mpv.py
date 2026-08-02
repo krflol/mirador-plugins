@@ -19,6 +19,8 @@ from typing import Any, BinaryIO, cast
 
 MAX_IPC_LINE_BYTES = 1024 * 1024
 CONNECT_TIMEOUT = 5.0
+WINDOWS_PIPE_READ_BYTES = 64 * 1024
+WINDOWS_PIPE_POLL_SECONDS = 0.01
 
 
 class PlayerError(RuntimeError):
@@ -152,14 +154,22 @@ class MpvPlayer:
             raise
         with self._lock:
             self._stream = stream
+        try:
+            # A blocking read on a Windows named pipe can monopolize Python's
+            # bidirectional file handle. Subscribe before the reader starts so
+            # startup cannot race its first writes against that read.
+            for identifier, name in enumerate(("pause", "time-pos", "speed"), start=1):
+                self._send(["observe_property", identifier, name])
+        except Exception:
+            self.shutdown()
+            raise
+        with self._lock:
             self._reader = threading.Thread(
                 target=self._read_loop,
                 name="mirador-audiobookshelf-mpv",
                 daemon=True,
             )
             self._reader.start()
-        for identifier, name in enumerate(("pause", "time-pos", "speed"), start=1):
-            self._send(["observe_property", identifier, name])
 
     def load(
         self,
@@ -356,6 +366,9 @@ class MpvPlayer:
 
     def _read_loop(self) -> None:
         try:
+            if os.name == "nt":
+                self._read_windows_pipe()
+                return
             while True:
                 with self._lock:
                     stream = self._stream
@@ -370,18 +383,57 @@ class MpvPlayer:
                 if len(line) > MAX_IPC_LINE_BYTES:
                     self._fail("mpv sent an oversized control message")
                     return
-                try:
-                    message = json.loads(line.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    self._fail("mpv sent an invalid control message")
+                if not self._receive_line(line):
                     return
-                if isinstance(message, dict):
-                    self._handle_message(message)
         except (OSError, ValueError) as error:
             with self._lock:
                 closing = self._closing
             if not closing:
                 self._fail(f"mpv control channel failed: {_one_line(error)}")
+
+    def _read_windows_pipe(self) -> None:
+        """Poll a named pipe so a blocking read cannot prevent concurrent writes."""
+        pending = bytearray()
+        while True:
+            with self._lock:
+                stream = self._stream
+                closing = self._closing
+            if stream is None or closing:
+                return
+            available = _windows_pipe_available(stream)
+            if available == 0:
+                time.sleep(WINDOWS_PIPE_POLL_SECONDS)
+                continue
+            chunk = stream.read(min(available, WINDOWS_PIPE_READ_BYTES))
+            if not chunk:
+                if not closing:
+                    self._fail("mpv control channel closed")
+                return
+            pending.extend(chunk)
+            while True:
+                newline = pending.find(b"\n")
+                if newline < 0:
+                    break
+                line = bytes(pending[: newline + 1])
+                del pending[: newline + 1]
+                if len(line) > MAX_IPC_LINE_BYTES:
+                    self._fail("mpv sent an oversized control message")
+                    return
+                if not self._receive_line(line):
+                    return
+            if len(pending) > MAX_IPC_LINE_BYTES:
+                self._fail("mpv sent an oversized control message")
+                return
+
+    def _receive_line(self, line: bytes) -> bool:
+        try:
+            message = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._fail("mpv sent an invalid control message")
+            return False
+        if isinstance(message, dict):
+            self._handle_message(message)
+        return True
 
     def _handle_message(self, message: dict[str, Any]) -> None:
         event = message.get("event")
@@ -534,6 +586,30 @@ def _finite(value: Any) -> bool:
         and isinstance(value, (int, float))
         and math.isfinite(float(value))
     )
+
+
+def _windows_pipe_available(stream: BinaryIO) -> int:
+    """Return bytes ready on a Windows named pipe without starting a blocking read."""
+    if os.name != "nt":
+        raise OSError("Windows named-pipe polling is unavailable on this platform")
+    import ctypes
+    import msvcrt
+
+    available = ctypes.c_ulong()
+    kernel32 = cast(Any, ctypes).windll.kernel32
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+    succeeded = kernel32.PeekNamedPipe(
+        handle,
+        None,
+        0,
+        None,
+        ctypes.byref(available),
+        None,
+    )
+    if not succeeded:
+        code = int(kernel32.GetLastError())
+        raise OSError(code, f"PeekNamedPipe failed with Windows error {code}")
+    return int(available.value)
 
 
 def _one_line(value: object) -> str:

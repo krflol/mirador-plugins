@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import Mock, patch
 
+import mirador_audiobookshelf.mpv as mpv_module
 from mirador_audiobookshelf.mpv import MpvPlayer, Playback, PlayerTrack, _track_position
 
 
@@ -12,6 +14,22 @@ class RecordingMpv(MpvPlayer):
 
     def _send(self, command):
         self.commands.append(list(command))
+
+
+class StartupOrderMpv(MpvPlayer):
+    def __init__(self, callback, order):
+        super().__init__(callback)
+        self.order = order
+
+    def _new_endpoint(self):
+        return "test-endpoint"
+
+    def _connect(self, endpoint):
+        self.order.append(("connect", endpoint))
+        return Mock()
+
+    def _send(self, command):
+        self.order.append(("send", list(command)))
 
 
 class MpvTests(unittest.TestCase):
@@ -83,6 +101,50 @@ class MpvTests(unittest.TestCase):
     def test_callback_failure_does_not_kill_the_player_control_path(self):
         player = MpvPlayer(lambda _state, _event: (_ for _ in ()).throw(RuntimeError("boom")))
         player._publish("changed")
+
+    def test_start_subscribes_before_reader_blocks_on_windows_pipe(self):
+        order = []
+        player = StartupOrderMpv(lambda _state, _event: None, order)
+        process = Mock()
+        process.poll.return_value = None
+        reader = Mock()
+        reader.start.side_effect = lambda: order.append(("reader", "start"))
+
+        with (
+            patch.object(mpv_module.subprocess, "Popen", return_value=process),
+            patch.object(mpv_module.threading, "Thread", return_value=reader),
+        ):
+            player.start()
+
+        self.assertEqual(
+            order,
+            [
+                ("connect", "test-endpoint"),
+                ("send", ["observe_property", 1, "pause"]),
+                ("send", ["observe_property", 2, "time-pos"]),
+                ("send", ["observe_property", 3, "speed"]),
+                ("reader", "start"),
+            ],
+        )
+
+    def test_windows_pipe_reader_only_reads_bytes_reported_as_available(self):
+        events = []
+
+        def close_after_message(state, event):
+            events.append((state, event))
+            player._closing = True
+
+        player = MpvPlayer(close_after_message)
+        message = b'{"event":"property-change","name":"pause","data":false}\n'
+        stream = Mock()
+        stream.read.return_value = message
+        player._stream = stream
+        with patch.object(mpv_module, "_windows_pipe_available", return_value=len(message)):
+            player._read_windows_pipe()
+
+        stream.read.assert_called_once_with(len(message))
+        self.assertEqual(events[-1][1], "changed")
+        self.assertFalse(events[-1][0].paused)
 
 
 if __name__ == "__main__":
