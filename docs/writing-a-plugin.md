@@ -70,3 +70,8 @@ but avoiding useless serialization is still the plugin's responsibility.
 
 Use `self.log(...)` for diagnostics. The SDK reserves stdout and turns an
 ordinary `print()` into a visible fatal error before it can corrupt the stream.
+
+Use `self.watch(...)` only for a completed outcome the reader would want even
+if they never looked at your panel. Mirador supplies the time and source and
+places the single-line text in its native Watch Log. Progress belongs in a
+frame; logging every update would turn the Watch Log into an inbox.

@@ -7,6 +7,7 @@ import json
 import sys
 import threading
 import traceback
+import unicodedata
 from collections.abc import Mapping
 from typing import Any, BinaryIO, TextIO
 
@@ -54,6 +55,13 @@ class Plugin:
             print(message, file=sys.stderr, flush=True)
         else:
             self._runtime.log(message)
+
+    def watch(self, text: str) -> None:
+        """Place one completed, notable event in Mirador's Watch Log."""
+
+        if self._runtime is None:
+            raise RuntimeError("watch() is only available while the plugin is running")
+        self._runtime.watch(text)
 
     def on_start(self, config: Mapping[str, Any], cwd: str) -> None:
         pass
@@ -138,6 +146,13 @@ class Runtime:
 
     def log(self, message: object) -> None:
         print(message, file=self.stderr, flush=True)
+
+    def watch(self, text: str) -> None:
+        if not self._started or self._stopped:
+            return
+        text = _watch_text(text)
+        with self._write_lock:
+            self._write_unlocked({"type": "watch", "text": text})
 
     def _start(self, hello: Mapping[str, Any]) -> None:
         if hello.get("type") != "hello":
@@ -268,4 +283,14 @@ def _u16(message: Mapping[str, Any], key: str, *, minimum: int = 0) -> int:
     value = message.get(key)
     if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= 65_535:
         raise ProtocolError(f"`{key}` must be an integer from {minimum} through 65535")
+    return value
+
+
+def _watch_text(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("watch text must be a string")
+    if not value.strip() or len(value.encode("utf-8")) > 1_024:
+        raise ValueError("watch text must be one non-empty line of at most 1024 UTF-8 bytes")
+    if any(unicodedata.category(character) == "Cc" for character in value):
+        raise ValueError("watch text must not contain control characters")
     return value

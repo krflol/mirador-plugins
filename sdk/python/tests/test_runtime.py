@@ -28,6 +28,7 @@ class Recorder(Plugin):
 
     def on_start(self, config, cwd):
         self.started = (config, cwd)
+        self.watch("recorder started")
         self.publish(Frame(lines=(Line.text("ready", fg="theme:success"),)))
 
     def on_key(self, event):
@@ -70,9 +71,32 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(plugin.keys[0].key, "Ctrl+x")
         self.assertTrue(plugin.closed)
         sent = messages(output)
-        self.assertEqual([item["type"] for item in sent], ["ready", "frame"])
-        self.assertEqual(sent[1]["revision"], 1)
-        self.assertEqual(sent[1]["lines"][0]["spans"][0]["fg"], "theme:success")
+        self.assertEqual([item["type"] for item in sent], ["ready", "watch", "frame"])
+        self.assertEqual(sent[1]["text"], "recorder started")
+        self.assertEqual(sent[2]["revision"], 1)
+        self.assertEqual(sent[2]["lines"][0]["spans"][0]["fg"], "theme:success")
+
+    def test_watch_events_are_single_bounded_lines(self):
+        class BadWatch(Plugin):
+            def on_start(self, config, cwd):
+                self.watch("two\nlines")
+
+        output = io.BytesIO()
+        self.assertEqual(
+            run(
+                BadWatch(),
+                stdin=wire(
+                    {"type": "hello", "protocol": 1, "config": {}, "cwd": ""},
+                    {"type": "shutdown"},
+                ),
+                stdout=output,
+                stderr=io.StringIO(),
+            ),
+            2,
+        )
+        sent = messages(output)
+        self.assertEqual([message["type"] for message in sent], ["ready", "error"])
+        self.assertTrue(sent[-1]["fatal"])
 
     def test_publish_is_serialized_across_background_threads(self):
         class Concurrent(Plugin):

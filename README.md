@@ -17,7 +17,8 @@ mirador (Rust, no Python dependency)
     ▼
 optional plugin process
     ├── mirador-plugin-sdk (Python convenience layer)
-    └── mirador-terminal (first proof of the contract)
+    ├── mirador-process-watch (dashboard-native process observer)
+    └── mirador-terminal (deliberate extension beyond the dashboard contract)
             ├── ConPTY via pywinpty on Windows
             └── POSIX PTY via ptyprocess on Linux/macOS
 ```
@@ -32,6 +33,9 @@ a plugin can implement the JSON-lines contract without using anything here.
 - `plugins/terminal`: an interactive terminal with a background PTY reader,
   a 60 fps coalescing publisher, VT emulation, styled cells, cursor state,
   bracketed paste, scrollback, and bounded input through the host.
+- `plugins/process-watch`: a non-interactive command runner with bounded
+  output, duration and exit reporting, cancellation, and native Watch Log
+  completion events. It uses no PTY and never claims arbitrary keys or Ctrl+C.
 
 The terminal uses native ConPTY through `pywinpty` on Windows and a POSIX PTY
 through `ptyprocess` on Linux and macOS. PTY output never writes to Mirador's
@@ -48,6 +52,7 @@ On Windows PowerShell:
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .\sdk\python
 .\.venv\Scripts\python -m pip install -e .\plugins\terminal
+.\.venv\Scripts\python -m pip install -e .\plugins\process-watch
 ```
 
 On Linux or macOS:
@@ -56,6 +61,7 @@ On Linux or macOS:
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ./sdk/python
 .venv/bin/python -m pip install -e ./plugins/terminal
+.venv/bin/python -m pip install -e ./plugins/process-watch
 ```
 
 Then declare the installed command in a Mirador build that supports external
@@ -94,6 +100,32 @@ back to the dashboard. The first `Ctrl+C` interrupts the PTY child and locally
 disarms the plugin; a second consecutive `Ctrl+C` exits Mirador. Any other
 terminal input rearms the interrupt.
 
+### Process watcher
+
+The maintainer-proposed narrower tool is included as an independent second
+plugin: run a command without a shell or PTY, observe bounded output, and put
+its completed outcome in Mirador's Watch Log.
+
+```toml
+[[plugins]]
+id = "project-checks"
+command = ["C:\\path\\to\\mirador-plugins\\.venv\\Scripts\\mirador-process-watch.exe"]
+
+[plugins.config]
+name = "Project checks"
+command = ["cargo", "test", "--all-targets"]
+cwd = "C:\\path\\to\\project"
+autostart = false
+output_lines = 500
+# environment = { NO_COLOR = "1" }
+```
+
+The same declaration works on Linux and macOS with the virtual environment's
+`bin/mirador-process-watch` path and a native path for `cwd`. Press `r` to run,
+`x` to stop, and the arrow or page keys to inspect retained output. Stdin is
+closed deliberately: a command that prompts is a terminal use case, not an
+observer use case.
+
 ## Trust boundary
 
 A plugin command is arbitrary code running with your user permissions. The
@@ -112,6 +144,7 @@ families in CI:
 ```sh
 python -m unittest discover -s sdk/python/tests -v
 python -m unittest discover -s plugins/terminal/tests -v
+python -m unittest discover -s plugins/process-watch/tests -v
 ```
 
 See [docs/protocol.md](docs/protocol.md) for the wire contract and

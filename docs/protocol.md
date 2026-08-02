@@ -17,7 +17,8 @@ At a glance:
 2. Mirador sends `hello`; the plugin answers `ready` with the same version.
 3. The host sends resize, focus, input, tick and shutdown events.
 4. The plugin publishes complete, increasing-revision frame snapshots.
-5. Stdout is protocol-only; stderr is diagnostic text.
+5. A rare `watch` message can hand a completed outcome to Mirador's Watch Log.
+6. Stdout is protocol-only; stderr is diagnostic text.
 
 Every line is a UTF-8 JSON object capped at 8 MiB. Input ownership is declared
 in the newest frame and decided locally by Mirador, so the UI never blocks
