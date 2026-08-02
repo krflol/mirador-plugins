@@ -1,0 +1,72 @@
+# Writing a Python panel
+
+Subclass `Plugin`, implement callbacks, and publish immutable full frames. The
+SDK uses only Python's standard library and serializes writes from background
+threads, so a data reader can publish without sharing Mirador's UI thread.
+
+```python
+from mirador_plugin_sdk import Binding, Frame, InputPolicy, Line, Plugin, run
+
+
+class Counter(Plugin):
+    title = "Counter"
+    refresh_ms = 100
+
+    def __init__(self):
+        super().__init__()
+        self.value = 0
+
+    def on_start(self, config, cwd):
+        self.value = int(config.get("start", 0))
+        self.draw()
+
+    def on_key(self, event):
+        if event.key == "Space":
+            self.value += 1
+            self.draw()
+
+    def draw(self):
+        self.publish(
+            Frame(
+                lines=(Line.text(str(self.value), fg="theme:accent", bold=True),),
+                bindings=(Binding("Space", "increment", True),),
+                input=InputPolicy(keys=("Space",)),
+            )
+        )
+
+
+raise SystemExit(run(Counter()))
+```
+
+Available callbacks are `on_start(config, cwd)`, `on_resize(columns, rows)`,
+`on_focus(focused)`, `on_key(event)`, `on_interrupt()`, `on_paste(text)`,
+`on_mouse(event)`, `on_tick()`, and `on_shutdown()`.
+
+Use semantic colours such as `theme:text`, `theme:muted` and `theme:accent`
+when content belongs to Mirador's visual language. Terminal-like content can
+use `ansi:0` through `ansi:255`, named colours, or `#rrggbb`.
+
+## Input policy
+
+The policy in each frame is a capability grant:
+
+- `keys=(...)` consumes selected canonical keys while the panel is passive;
+- `capture=True` consumes every focused key;
+- `paste=True` and `mouse=True` opt into those events;
+- `interrupt=True` consumes one Ctrl+C before Mirador's global exit.
+
+Declare only events the current state can actually use. Mirador evaluates the
+latest policy synchronously and never calls into Python to ask whether a global
+key should fire. A named passive key establishes an input barrier until your
+next frame arrives, so publish after handling one; this prevents rapid input
+from escaping while the plugin changes modes asynchronously.
+
+## Background work
+
+Network reads, PTY reads, subprocess waits and other blocking operations belong
+on plugin-owned threads. `publish()` is thread-safe. Prefer publishing complete
+snapshots at a bounded cadence; Mirador coalesces them again on its reader side,
+but avoiding useless serialization is still the plugin's responsibility.
+
+Use `self.log(...)` for diagnostics. The SDK reserves stdout and turns an
+ordinary `print()` into a visible fatal error before it can corrupt the stream.

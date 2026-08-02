@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mirador-terminal"
+version = "0.1.0"
+description = "Cross-platform terminal panel for Mirador's optional plugin host"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Keenan" }]
+dependencies = [
+    "mirador-plugin-sdk>=0.1.0,<0.2",
+    "pyte>=0.8.2,<0.9",
+    "pywinpty>=3.0.0,<4; platform_system == 'Windows'",
+    "ptyprocess>=0.7.0,<0.8; platform_system != 'Windows'",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+]
+
+[project.scripts]
+mirador-terminal = "mirador_terminal.__main__:main"

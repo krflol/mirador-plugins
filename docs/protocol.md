@@ -1,0 +1,27 @@
+# Protocol relationship
+
+Mirador owns external panel protocol v1. Its proposed canonical specification
+lives with the core change at
+[`docs/plugin-protocol.md`](https://github.com/krflol/mirador/blob/feat/external-plugin-host/docs/plugin-protocol.md).
+If the host proposal is accepted, the upstream Mirador copy becomes canonical;
+this repository remains an SDK and plugin implementation, not a competing
+definition of the contract.
+
+This repository consumes that contract; it does not redefine it as a Python
+API. `mirador_plugin_sdk.PROTOCOL_VERSION` is pinned to `1`, every session
+negotiates that version before callbacks begin, and a mismatch fails visibly.
+
+At a glance:
+
+1. Mirador starts an explicitly configured argv with piped stdio.
+2. Mirador sends `hello`; the plugin answers `ready` with the same version.
+3. The host sends resize, focus, input, tick and shutdown events.
+4. The plugin publishes complete, increasing-revision frame snapshots.
+5. Stdout is protocol-only; stderr is diagnostic text.
+
+Every line is a UTF-8 JSON object capped at 8 MiB. Input ownership is declared
+in the newest frame and decided locally by Mirador, so the UI never blocks
+waiting for a plugin. Ctrl+C is a one-shot grant: the host disarms it before
+sending `interrupt`, which preserves the rule that Ctrl+C twice always exits.
+A passive named key creates a conservative input barrier until a newer frame
+acknowledges it, closing races during asynchronous capture-mode transitions.
