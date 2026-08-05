@@ -200,7 +200,6 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(self.api.login_calls, [("listener", "password")])
         self.assertTrue(self.login_frame.input.capture)
         self.assertTrue(self.login_frame.input.paste)
-        self.assertFalse(self.login_frame.input.interrupt)
         self.assertNotIn("password", repr(self.password_frame))
         self.assertIn("••••••••", repr(self.password_frame))
         self.assertEqual(self.plugin._books[0].title, "Continue This")
@@ -209,7 +208,6 @@ class PluginTests(unittest.TestCase):
         self.assertNotIn("Space", frame.input.keys)
         self.assertNotIn("Ctrl+C", frame.input.keys)
         self.assertFalse(frame.input.capture)
-        self.assertFalse(frame.input.interrupt)
 
     def test_playback_controls_stream_seek_speed_chapters_and_completion(self):
         self.key("Enter")

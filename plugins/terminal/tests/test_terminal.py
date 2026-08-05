@@ -103,13 +103,14 @@ class PluginInputTests(unittest.TestCase):
         self.assertFalse(plugin._snapshot().input.capture)
         self.assertEqual(backend.writes, [])
 
-    def test_interrupt_and_bracketed_paste_are_written_to_the_pty(self):
+    def test_declared_interrupt_key_and_bracketed_paste_reach_the_pty(self):
         plugin = TerminalPlugin()
         backend = self.FakeBackend()
         plugin._backend = backend
         plugin._emulator.feed("\x1b[?2004h")
 
-        plugin.on_interrupt()
+        plugin._active = True
+        plugin.on_key(KeyEvent("Ctrl+x", "char", "x", ("Ctrl",)))
         plugin.on_paste("one\ntwo")
         self.assertEqual(
             backend.writes,

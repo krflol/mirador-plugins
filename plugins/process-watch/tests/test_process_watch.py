@@ -61,7 +61,6 @@ class ProcessWatchTests(unittest.TestCase):
         snapshot = plugin._snapshot()
         self.assertIn("r", snapshot.input.keys)
         self.assertFalse(snapshot.input.capture)
-        self.assertFalse(snapshot.input.interrupt)
 
     def test_nonzero_exit_is_visible_and_notified(self):
         plugin = self.start("import sys; print('bad', flush=True); raise SystemExit(7)")

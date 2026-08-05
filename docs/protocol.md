@@ -2,7 +2,7 @@
 
 Mirador owns external panel protocol v1. Its proposed canonical specification
 lives with the core change at
-[`docs/plugin-protocol.md`](https://github.com/krflol/mirador/blob/feat/external-plugin-host/docs/plugin-protocol.md).
+[`docs/plugin-protocol.md`](https://github.com/krflol/mirador/blob/feat/external-panels-v1/docs/plugin-protocol.md).
 If the host proposal is accepted, the upstream Mirador copy becomes canonical;
 this repository remains an SDK and plugin implementation, not a competing
 definition of the contract.
@@ -22,7 +22,11 @@ At a glance:
 
 Every line is a UTF-8 JSON object capped at 8 MiB. Input ownership is declared
 in the newest frame and decided locally by Mirador, so the UI never blocks
-waiting for a plugin. Ctrl+C is a one-shot grant: the host disarms it before
-sending `interrupt`, which preserves the rule that Ctrl+C twice always exits.
-A passive named key creates a conservative input barrier until a newer frame
+waiting for a plugin. Ctrl+C is host-owned in every state and is not a protocol
+message; plugins declare another ordinary chord for their own cancel action. A
+passive named key creates a conservative input barrier until a newer frame
 acknowledges it, closing races during asynchronous capture-mode transitions.
+
+The core specification is the full contract, including startup, message-rate,
+retention, rendering, credential and reserved-key bounds. This file only says
+how the Python SDK relates to it; it does not create a second definition.

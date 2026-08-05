@@ -75,9 +75,6 @@ class Plugin:
     def on_key(self, event: KeyEvent) -> None:
         pass
 
-    def on_interrupt(self) -> None:
-        pass
-
     def on_paste(self, text: str) -> None:
         pass
 
@@ -198,8 +195,6 @@ class Runtime:
             self.plugin.on_focus(focused)
         elif kind == "key":
             self.plugin.on_key(key_event(message))
-        elif kind == "interrupt":
-            self.plugin.on_interrupt()
         elif kind == "paste":
             text = message.get("text")
             if not isinstance(text, str):

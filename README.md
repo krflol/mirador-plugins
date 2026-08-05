@@ -18,7 +18,7 @@ mirador (Rust, no Python dependency)
 optional plugin process
     ├── mirador-plugin-sdk (Python convenience layer)
     ├── mirador-process-watch (dashboard-native process observer)
-    ├── mirador-terminal (deliberate extension beyond the dashboard contract)
+    ├── mirador-terminal (unsupported historical PTY boundary experiment)
     │   ├── ConPTY via pywinpty on Windows
     │   └── POSIX PTY via ptyprocess on Linux/macOS
     └── mirador-audiobookshelf (service client + external media player)
@@ -31,9 +31,9 @@ a plugin can implement the JSON-lines contract without using anything here.
 
 - `sdk/python`: a standard-library-only, typed SDK with thread-safe snapshot
   publishing and callback dispatch.
-- `plugins/terminal`: an interactive terminal with a background PTY reader,
-  a 60 fps coalescing publisher, VT emulation, styled cells, cursor state,
-  bracketed paste, scrollback, and bounded input through the host.
+- `plugins/terminal`: the historical boundary experiment that led to this
+  design. It proxies a PTY and is explicitly outside Mirador's supported panel
+  contract; no core behavior or compatibility is promised for it.
 - `plugins/process-watch`: a non-interactive command runner with bounded
   output, duration and exit reporting, cancellation, and native Watch Log
   completion events. It uses no PTY and never claims arbitrary keys or Ctrl+C.
@@ -42,9 +42,10 @@ a plugin can implement the JSON-lines contract without using anything here.
   local mpv IPC channel, and synchronizes listening progress. Credentials stay
   in the plugin process and catalog/network work stays off the UI loop.
 
-The terminal uses native ConPTY through `pywinpty` on Windows and a POSIX PTY
-through `ptyprocess` on Linux and macOS. PTY output never writes to Mirador's
-real terminal; the plugin sends snapshots and Mirador remains the sole renderer.
+The terminal experiment uses native ConPTY through `pywinpty` on Windows and a
+POSIX PTY through `ptyprocess` on Linux and macOS. It remains here as evidence
+and as user-owned code, not as a request that Mirador support PTYs, terminal
+semantics or multiplexer behavior.
 
 ## Install from a checkout
 
@@ -73,6 +74,12 @@ python3 -m venv .venv
 
 Then declare the installed command in a Mirador build that supports external
 panels. Commands are argv arrays, not shell strings.
+
+### Historical terminal experiment (unsupported)
+
+This configuration is retained to make the original boundary test
+reproducible. It is not an example of the supported Mirador v1 widget contract;
+use tmux or zellij for terminal hosting.
 
 Windows:
 
@@ -103,9 +110,8 @@ Finally add `{ widget = "terminal", width = 50 }` to a layout row, or toggle
 it through Mirador's `w` picker. Merely declaring the command does not start it.
 
 Inside the panel, `Enter` engages the shell and `Ctrl+G` gives the keyboard
-back to the dashboard. The first `Ctrl+C` interrupts the PTY child and locally
-disarms the plugin; a second consecutive `Ctrl+C` exits Mirador. Any other
-terminal input rearms the interrupt.
+back to the dashboard. `Ctrl+X` writes the child-side interrupt byte. Ctrl+C is
+never offered to this or any other plugin; it always exits Mirador.
 
 ### Process watcher
 
