@@ -64,7 +64,6 @@ class Binding:
 class InputPolicy:
     capture: bool = False
     keys: Sequence[str] = field(default_factory=tuple)
-    interrupt: bool = False
     paste: bool = False
     mouse: bool = False
 
@@ -72,7 +71,6 @@ class InputPolicy:
         return {
             "capture": self.capture,
             "keys": list(self.keys),
-            "interrupt": self.interrupt,
             "paste": self.paste,
             "mouse": self.mouse,
         }

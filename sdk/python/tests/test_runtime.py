@@ -75,6 +75,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(sent[1]["text"], "recorder started")
         self.assertEqual(sent[2]["revision"], 1)
         self.assertEqual(sent[2]["lines"][0]["spans"][0]["fg"], "theme:success")
+        self.assertNotIn("interrupt", sent[2]["input"])
 
     def test_watch_events_are_single_bounded_lines(self):
         class BadWatch(Plugin):

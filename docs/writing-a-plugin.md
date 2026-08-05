@@ -39,8 +39,8 @@ raise SystemExit(run(Counter()))
 ```
 
 Available callbacks are `on_start(config, cwd)`, `on_resize(columns, rows)`,
-`on_focus(focused)`, `on_key(event)`, `on_interrupt()`, `on_paste(text)`,
-`on_mouse(event)`, `on_tick()`, and `on_shutdown()`.
+`on_focus(focused)`, `on_key(event)`, `on_paste(text)`, `on_mouse(event)`,
+`on_tick()`, and `on_shutdown()`.
 
 Use semantic colours such as `theme:text`, `theme:muted` and `theme:accent`
 when content belongs to Mirador's visual language. Terminal-like content can
@@ -52,8 +52,13 @@ The policy in each frame is a capability grant:
 
 - `keys=(...)` consumes selected canonical keys while the panel is passive;
 - `capture=True` consumes every focused key;
-- `paste=True` and `mouse=True` opt into those events;
-- `interrupt=True` consumes one Ctrl+C before Mirador's global exit.
+- `paste=True` and `mouse=True` opt into those events.
+
+Ctrl+C is never available to a plugin. Mirador owns it in every state so a
+stuck user can always leave. Use a normal declared key such as `Ctrl+x` for a
+plugin-specific cancel operation. Passive panels also cannot claim Mirador's
+navigation and status-bar keys; capture suspends the ordinary globals exactly
+as it does for an in-tree editor, but never Ctrl+C.
 
 Declare only events the current state can actually use. Mirador evaluates the
 latest policy synchronously and never calls into Python to ask whether a global

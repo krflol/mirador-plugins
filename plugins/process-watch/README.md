@@ -5,7 +5,7 @@ explicit argv with no shell and no PTY, shows bounded combined output while it
 runs, reports elapsed time and exit status, and sends the completed outcome to
 Mirador's native Watch Log.
 
-This is the narrow dashboard-native counterpart to `mirador-terminal`:
+This is the conservative dashboard-native process example:
 
 - it cannot accept prompts or provide a shell;
 - it never captures arbitrary keys or Mirador's `Ctrl+C` escape hatch;

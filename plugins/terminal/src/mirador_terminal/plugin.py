@@ -79,6 +79,13 @@ class TerminalPlugin(Plugin):
                 self._active = False
                 self._request_frame()
                 return
+            if self._active and event.key == "Ctrl+x":
+                # Mirador owns Ctrl+C absolutely. This deliberately unsupported
+                # PTY experiment maps an ordinary plugin key to the child-side
+                # interrupt byte instead.
+                interrupt = True
+            else:
+                interrupt = False
             if not self._active and event.key in {"Shift+PageUp", "Shift+PageDown"}:
                 self._emulator.scroll(-1 if event.key.endswith("PageUp") else 1)
                 self._request_frame()
@@ -92,14 +99,14 @@ class TerminalPlugin(Plugin):
         if restart:
             self._spawn_shell()
             return
+        if interrupt:
+            self._write("\x03")
+            return
         if not active:
             return
         encoded = encode_key(event, application_cursor=application_cursor)
         if encoded is not None:
             self._write(encoded)
-
-    def on_interrupt(self) -> None:
-        self._write("\x03")
 
     def on_paste(self, text: str) -> None:
         with self._state_lock:
@@ -256,12 +263,11 @@ class TerminalPlugin(Plugin):
         if active:
             bindings = [
                 Binding("Ctrl+G", "dashboard", True),
-                Binding("Ctrl+C", "interrupt; twice quits", True),
+                Binding("Ctrl+X", "interrupt child", True),
                 Binding("Shift+PgUp / PgDn", "scroll output"),
             ]
             policy = InputPolicy(
                 capture=True,
-                interrupt=True,
                 paste=True,
                 mouse=True,
             )
