@@ -62,9 +62,13 @@ as it does for an in-tree editor, but never Ctrl+C.
 
 Declare only events the current state can actually use. Mirador evaluates the
 latest policy synchronously and never calls into Python to ask whether a global
-key should fire. A named passive key establishes an input barrier until your
-next frame arrives, so publish after handling one; this prevents rapid input
-from escaping while the plugin changes modes asynchronously.
+key should fire. A named passive key establishes a bounded input barrier until
+your next valid frame arrives, so publish after handling one; this prevents
+rapid keyboard input from escaping while the plugin changes modes
+asynchronously. The barrier lasts three refresh intervals, clamped to 100 ms
+through one second, and it never grants paste or mouse unless the latest frame
+already opted into those event classes. Missing the deadline fails the panel,
+so a passive handler must always acknowledge its action with a frame.
 
 ## Background work
 
