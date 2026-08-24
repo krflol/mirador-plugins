@@ -24,8 +24,12 @@ Every line is a UTF-8 JSON object capped at 8 MiB. Input ownership is declared
 in the newest frame and decided locally by Mirador, so the UI never blocks
 waiting for a plugin. Ctrl+C is host-owned in every state and is not a protocol
 message; plugins declare another ordinary chord for their own cancel action. A
-passive named key creates a conservative input barrier until a newer frame
-acknowledges it, closing races during asynchronous capture-mode transitions.
+A passive named key creates a conservative input barrier for three refresh
+intervals, clamped to 100 ms through one second. Any valid frame acknowledges
+it, even one whose revision cannot replace the retained snapshot. Paste and
+mouse remain separately opt-in during the barrier. If no frame arrives before
+the deadline, Mirador fails the panel instead of leaving the reader in a key
+trap.
 
 The core specification is the full contract, including startup, message-rate,
 retention, rendering, credential and reserved-key bounds. This file only says
