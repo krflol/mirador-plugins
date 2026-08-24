@@ -18,9 +18,10 @@ mirador (Rust, no Python dependency)
 optional plugin process
     ├── mirador-plugin-sdk (Python convenience layer)
     ├── mirador-process-watch (dashboard-native process observer)
-    └── mirador-terminal (unsupported historical PTY boundary experiment)
-            ├── ConPTY via pywinpty on Windows
-            └── POSIX PTY via ptyprocess on Linux/macOS
+    ├── mirador-terminal (unsupported historical PTY boundary experiment)
+    │   ├── ConPTY via pywinpty on Windows
+    │   └── POSIX PTY via ptyprocess on Linux/macOS
+    └── mirador-audiobookshelf (service client + external media player)
 ```
 
 The protocol is language-neutral. Python is one SDK, not the plugin model, and
@@ -36,6 +37,10 @@ a plugin can implement the JSON-lines contract without using anything here.
 - `plugins/process-watch`: a non-interactive command runner with bounded
   output, duration and exit reporting, cancellation, and native Watch Log
   completion events. It uses no PTY and never claims arbitrary keys or Ctrl+C.
+- `plugins/audiobookshelf`: an intentionally out-of-core client that browses
+  an Audiobookshelf-compatible library, controls playback through a private
+  local mpv IPC channel, and synchronizes listening progress. Credentials stay
+  in the plugin process and catalog/network work stays off the UI loop.
 
 The terminal experiment uses native ConPTY through `pywinpty` on Windows and a
 POSIX PTY through `ptyprocess` on Linux and macOS. It remains here as evidence
@@ -54,6 +59,7 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .\sdk\python
 .\.venv\Scripts\python -m pip install -e .\plugins\terminal
 .\.venv\Scripts\python -m pip install -e .\plugins\process-watch
+.\.venv\Scripts\python -m pip install -e .\plugins\audiobookshelf
 ```
 
 On Linux or macOS:
@@ -63,6 +69,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -e ./sdk/python
 .venv/bin/python -m pip install -e ./plugins/terminal
 .venv/bin/python -m pip install -e ./plugins/process-watch
+.venv/bin/python -m pip install -e ./plugins/audiobookshelf
 ```
 
 Then declare the installed command in a Mirador build that supports external
@@ -132,6 +139,36 @@ The same declaration works on Linux and macOS with the virtual environment's
 closed deliberately: a command that prompts is a terminal use case, not an
 observer use case.
 
+### Audiobookshelf client
+
+This third plugin is deliberately useful and deliberately outside Mirador's
+core identity. Media-service authentication, streaming formats, playback
+engines, chapters, speed controls, and sleep timers should not become Mirador
+dependencies. The external-panel boundary still lets the result look and
+behave like a native dashboard panel.
+
+Install [mpv](https://mpv.io/) separately and make it available on `PATH`.
+The panel presents its own username/password form; the password and returned
+token remain in the plugin process and are never saved. An inherited
+`MIRADOR_AUDIOBOOKSHELF_TOKEN` is an optional unattended alternative. Do not
+put credentials in Mirador's TOML.
+
+```toml
+[[plugins]]
+id = "audiobooks"
+command = ["C:\\path\\to\\mirador-plugins\\.venv\\Scripts\\mirador-audiobookshelf.exe"]
+
+[plugins.config]
+server = "http://books.example.test:13378"
+mpv_command = ["mpv"]
+catalog_limit = 500
+```
+
+The equivalent macOS/Linux command lives at
+`.venv/bin/mirador-audiobookshelf`. Enable `audiobooks` with Mirador's `w`
+picker. See [the plugin guide](plugins/audiobookshelf/README.md) for controls,
+token authentication, pagination bounds, and state behavior.
+
 ## Trust boundary
 
 A plugin command is arbitrary code running with your user permissions. The
@@ -151,6 +188,7 @@ families in CI:
 python -m unittest discover -s sdk/python/tests -v
 python -m unittest discover -s plugins/terminal/tests -v
 python -m unittest discover -s plugins/process-watch/tests -v
+python -m unittest discover -s plugins/audiobookshelf/tests -v
 ```
 
 See [docs/protocol.md](docs/protocol.md) for the wire contract and
