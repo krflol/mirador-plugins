@@ -22,5 +22,9 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 
+[project.urls]
+Repository = "https://github.com/krflol/mirador-plugins"
+"Protocol v1" = "https://github.com/jchultarsky/mirador/blob/v1.6.0/docs/plugin-protocol.md"
+
 [project.scripts]
 mirador-audiobookshelf = "mirador_audiobookshelf.__main__:main"

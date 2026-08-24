@@ -1,7 +1,7 @@
 # mirador-plugins
 
-Experimental external panels and a Python SDK for Mirador's language-neutral
-process protocol.
+An experimental Python SDK and user-owned panels for Mirador's released,
+language-neutral external-panel protocol.
 
 This repository is intentionally separate from Mirador. Installing Mirador
 does not install Python, this SDK, a PTY library, or any plugin. Mirador does
@@ -26,6 +26,22 @@ optional plugin process
 
 The protocol is language-neutral. Python is one SDK, not the plugin model, and
 a plugin can implement the JSON-lines contract without using anything here.
+
+## Compatibility
+
+[Mirador 1.6.0](https://github.com/jchultarsky/mirador/releases/tag/v1.6.0)
+is the first release with external panels. These packages implement
+[protocol v1](https://github.com/jchultarsky/mirador/blob/v1.6.0/docs/plugin-protocol.md),
+which Mirador now treats as a compatibility commitment. Runtime compatibility
+is negotiated by the protocol number rather than by parsing the host's package
+version: use Mirador 1.6.0 or a later release that advertises protocol v1.
+
+| Component | Released protocol status |
+| --- | --- |
+| Python SDK | Protocol v1 |
+| Process watcher | Supported protocol-v1 widget |
+| Audiobookshelf client | Supported protocol-v1 widget |
+| Terminal experiment | Unsupported boundary experiment; PTYs are outside the v1 contract |
 
 ## Included packages
 
@@ -57,7 +73,6 @@ On Windows PowerShell:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .\sdk\python
-.\.venv\Scripts\python -m pip install -e .\plugins\terminal
 .\.venv\Scripts\python -m pip install -e .\plugins\process-watch
 .\.venv\Scripts\python -m pip install -e .\plugins\audiobookshelf
 ```
@@ -67,19 +82,28 @@ On Linux or macOS:
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ./sdk/python
-.venv/bin/python -m pip install -e ./plugins/terminal
 .venv/bin/python -m pip install -e ./plugins/process-watch
 .venv/bin/python -m pip install -e ./plugins/audiobookshelf
 ```
 
-Then declare the installed command in a Mirador build that supports external
-panels. Commands are argv arrays, not shell strings.
+Then declare the installed command in Mirador 1.6.0 or a later host advertising
+protocol v1. Commands are argv arrays, not shell strings.
 
 ### Historical terminal experiment (unsupported)
 
 This configuration is retained to make the original boundary test
 reproducible. It is not an example of the supported Mirador v1 widget contract;
 use tmux or zellij for terminal hosting.
+
+Install it separately only if you deliberately want to reproduce that
+experiment:
+
+```powershell
+.\.venv\Scripts\python -m pip install -e .\plugins\terminal
+```
+
+On Linux or macOS, use
+`.venv/bin/python -m pip install -e ./plugins/terminal` instead.
 
 Windows:
 

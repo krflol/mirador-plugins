@@ -5,7 +5,15 @@ import json
 import threading
 import unittest
 
-from mirador_plugin_sdk import Frame, KeyEvent, Line, Plugin, run
+from mirador_plugin_sdk import (
+    FIRST_SUPPORTED_MIRADOR_VERSION,
+    PROTOCOL_VERSION,
+    Frame,
+    KeyEvent,
+    Line,
+    Plugin,
+    run,
+)
 
 
 def wire(*messages: dict) -> io.BytesIO:
@@ -47,8 +55,8 @@ class RuntimeTests(unittest.TestCase):
             stdin=wire(
                 {
                     "type": "hello",
-                    "protocol": 1,
-                    "host_version": "test",
+                    "protocol": PROTOCOL_VERSION,
+                    "host_version": FIRST_SUPPORTED_MIRADOR_VERSION,
                     "plugin": "recorder",
                     "config": {"answer": 42},
                     "cwd": "/work",
@@ -67,6 +75,7 @@ class RuntimeTests(unittest.TestCase):
         )
 
         self.assertEqual(code, 0)
+        self.assertEqual(FIRST_SUPPORTED_MIRADOR_VERSION, "1.6.0")
         self.assertEqual(plugin.started, ({"answer": 42}, "/work"))
         self.assertEqual(plugin.keys[0].key, "Ctrl+x")
         self.assertTrue(plugin.closed)
@@ -142,6 +151,28 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNone(plugin.started)
         self.assertEqual(messages(output)[0]["type"], "error")
         self.assertTrue(messages(output)[0]["fatal"])
+
+    def test_an_unterminated_host_message_is_not_an_implicit_json_line(self):
+        output = io.BytesIO()
+        hello = json.dumps(
+            {
+                "type": "hello",
+                "protocol": PROTOCOL_VERSION,
+                "host_version": FIRST_SUPPORTED_MIRADOR_VERSION,
+                "plugin": "recorder",
+                "config": {},
+                "cwd": "",
+            }
+        ).encode("utf-8")
+
+        self.assertEqual(
+            run(Recorder(), stdin=io.BytesIO(hello), stdout=output, stderr=io.StringIO()),
+            2,
+        )
+        sent = messages(output)
+        self.assertEqual([message["type"] for message in sent], ["error"])
+        self.assertIn("newline-terminated", sent[0]["message"])
+        self.assertTrue(sent[0]["fatal"])
 
     def test_print_cannot_silently_corrupt_the_protocol_stream(self):
         class Noisy(Plugin):

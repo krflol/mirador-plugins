@@ -11,7 +11,7 @@ not appear in mpv's process arguments.
 
 ## Requirements
 
-- a Mirador build with the external-panel protocol;
+- Mirador 1.6.0 or a later host advertising external-panel protocol v1;
 - Python 3.10 or newer;
 - `mpv` available on `PATH`, or an explicit `mpv_command`; and
 - an Audiobookshelf-compatible server reachable from this machine.

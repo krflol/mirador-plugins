@@ -1,11 +1,12 @@
 # Protocol relationship
 
-Mirador owns external panel protocol v1. Its proposed canonical specification
-lives with the core change at
-[`docs/plugin-protocol.md`](https://github.com/krflol/mirador/blob/feat/external-panels-v1/docs/plugin-protocol.md).
-If the host proposal is accepted, the upstream Mirador copy becomes canonical;
-this repository remains an SDK and plugin implementation, not a competing
-definition of the contract.
+Mirador owns external panel protocol v1. The canonical specification shipped
+with Mirador 1.6.0 and is pinned here to that release:
+[`docs/plugin-protocol.md`](https://github.com/jchultarsky/mirador/blob/v1.6.0/docs/plugin-protocol.md).
+Mirador's
+[compatibility policy](https://github.com/jchultarsky/mirador/blob/v1.6.0/README.md#compatibility)
+commits releases advertising v1 to that contract. This repository remains an
+SDK and plugin implementation, not a competing definition of it.
 
 This repository consumes that contract; it does not redefine it as a Python
 API. `mirador_plugin_sdk.PROTOCOL_VERSION` is pinned to `1`, every session
@@ -24,7 +25,7 @@ Every line is a UTF-8 JSON object capped at 8 MiB. Input ownership is declared
 in the newest frame and decided locally by Mirador, so the UI never blocks
 waiting for a plugin. Ctrl+C is host-owned in every state and is not a protocol
 message; plugins declare another ordinary chord for their own cancel action. A
-A passive named key creates a conservative input barrier for three refresh
+passive named key creates a conservative input barrier for three refresh
 intervals, clamped to 100 ms through one second. Any valid frame acknowledges
 it, even one whose revision cannot replace the retained snapshot. Paste and
 mouse remain separately opt-in during the barrier. If no frame arrives before

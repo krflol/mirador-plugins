@@ -14,6 +14,8 @@ from typing import Any, BinaryIO, TextIO
 from .model import Frame, KeyEvent, MouseEvent, key_event, mouse_event
 
 PROTOCOL_VERSION = 1
+# Informational only: wire compatibility is negotiated with PROTOCOL_VERSION.
+FIRST_SUPPORTED_MIRADOR_VERSION = "1.6.0"
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 
 
@@ -226,6 +228,8 @@ class Runtime:
             return None
         if len(data) > MAX_MESSAGE_BYTES:
             raise ProtocolError(f"host message exceeds {MAX_MESSAGE_BYTES} bytes")
+        if not data.endswith(b"\n"):
+            raise ProtocolError("host message is not newline-terminated")
         try:
             value = json.loads(data)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:

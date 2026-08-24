@@ -6,6 +6,10 @@ does not provide or promise PTY, shell, signal-forwarding, scrollback or
 multiplexer semantics. Bugs and dependencies here belong to this repository,
 not Mirador core.
 
+It can be reproduced with Mirador 1.6.0's protocol-v1 host, but it is not a
+supported protocol-v1 widget: the released contract deliberately provides no
+PTY or raw-terminal capability.
+
 The plugin owns a PTY, parses its VT output, and publishes bounded snapshots;
 Mirador continues to own the actual terminal and render loop.
 

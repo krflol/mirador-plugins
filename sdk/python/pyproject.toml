@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mirador-plugin-sdk"
 version = "0.1.0"
-description = "Optional Python SDK for Mirador's out-of-process panel protocol"
+description = "Optional Python SDK for Mirador external-panel protocol v1"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -17,6 +17,10 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
     "Operating System :: OS Independent",
 ]
+
+[project.urls]
+Repository = "https://github.com/krflol/mirador-plugins"
+"Protocol v1" = "https://github.com/jchultarsky/mirador/blob/v1.6.0/docs/plugin-protocol.md"
 
 [tool.setuptools.package-data]
 mirador_plugin_sdk = ["py.typed"]

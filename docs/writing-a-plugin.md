@@ -3,6 +3,9 @@
 Subclass `Plugin`, implement callbacks, and publish immutable full frames. The
 SDK uses only Python's standard library and serializes writes from background
 threads, so a data reader can publish without sharing Mirador's UI thread.
+The surface targets external-panel protocol v1, first released in Mirador
+1.6.0; see the [canonical contract](protocol.md) before relying on a wire-level
+detail.
 
 ```python
 from mirador_plugin_sdk import Binding, Frame, InputPolicy, Line, Plugin, run
@@ -72,8 +75,8 @@ so a passive handler must always acknowledge its action with a frame.
 
 ## Background work
 
-Network reads, PTY reads, subprocess waits and other blocking operations belong
-on plugin-owned threads. `publish()` is thread-safe. Prefer publishing complete
+Network reads, file reads, subprocess waits and other blocking operations
+belong on plugin-owned threads. `publish()` is thread-safe. Prefer complete
 snapshots at a bounded cadence; Mirador coalesces them again on its reader side,
 but avoiding useless serialization is still the plugin's responsibility.
 
