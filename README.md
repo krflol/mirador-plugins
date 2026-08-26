@@ -18,6 +18,7 @@ mirador (Rust, no Python dependency)
 optional plugin process
     ├── mirador-plugin-sdk (Python convenience layer)
     ├── mirador-process-watch (dashboard-native process observer)
+    ├── mirador-tetris (complete bounded game widget)
     ├── mirador-terminal (unsupported historical PTY boundary experiment)
     │   ├── ConPTY via pywinpty on Windows
     │   └── POSIX PTY via ptyprocess on Linux/macOS
@@ -41,6 +42,7 @@ version: use Mirador 1.6.0 or a later release that advertises protocol v1.
 | Python SDK | Protocol v1 |
 | Process watcher | Supported protocol-v1 widget |
 | Audiobookshelf client | Supported protocol-v1 widget |
+| Tetris | Supported protocol-v1 widget |
 | Terminal experiment | Unsupported boundary experiment; PTYs are outside the v1 contract |
 
 ## Included packages
@@ -53,6 +55,10 @@ version: use Mirador 1.6.0 or a later release that advertises protocol v1.
 - `plugins/process-watch`: a non-interactive command runner with bounded
   output, duration and exit reporting, cancellation, and native Watch Log
   completion events. It uses no PTY and never claims arbitrary keys or Ctrl+C.
+- `plugins/tetris`: a complete Tetris game with seven-bag randomization, SRS
+  kicks, hold/preview/ghost pieces, modern scoring, adaptive rendering, focus
+  pausing, and plugin-owned high scores. It uses only bounded protocol-v1 text
+  and passive input declarations.
 - `plugins/audiobookshelf`: an intentionally out-of-core client that browses
   an Audiobookshelf-compatible library, controls playback through a private
   local mpv IPC channel, and synchronizes listening progress. Credentials stay
@@ -74,6 +80,7 @@ On Windows PowerShell:
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .\sdk\python
 .\.venv\Scripts\python -m pip install -e .\plugins\process-watch
+.\.venv\Scripts\python -m pip install -e .\plugins\tetris
 .\.venv\Scripts\python -m pip install -e .\plugins\audiobookshelf
 ```
 
@@ -83,6 +90,7 @@ On Linux or macOS:
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ./sdk/python
 .venv/bin/python -m pip install -e ./plugins/process-watch
+.venv/bin/python -m pip install -e ./plugins/tetris
 .venv/bin/python -m pip install -e ./plugins/audiobookshelf
 ```
 
@@ -193,6 +201,26 @@ The equivalent macOS/Linux command lives at
 picker. See [the plugin guide](plugins/audiobookshelf/README.md) for controls,
 token authentication, pagination bounds, and state behavior.
 
+### Tetris
+
+The game is deliberately off-axis but remains a normal widget: it accepts
+bounded focused controls and sends complete styled-text snapshots while Mirador
+owns the terminal, layout, clipping, timing, and `Ctrl+C`.
+
+```toml
+[[plugins]]
+id = "tetris"
+command = ["C:\\path\\to\\mirador-plugins\\.venv\\Scripts\\mirador-tetris.exe"]
+
+[plugins.config]
+start_level = 1
+show_ghost = true
+```
+
+Enable `tetris` with Mirador's `w` picker and give it at least 28 columns by 22
+rows. See [the game guide](plugins/tetris/README.md) for controls, scoring,
+records, and the full feature contract.
+
 ## Trust boundary
 
 A plugin command is arbitrary code running with your user permissions. The
@@ -212,6 +240,7 @@ families in CI:
 python -m unittest discover -s sdk/python/tests -v
 python -m unittest discover -s plugins/terminal/tests -v
 python -m unittest discover -s plugins/process-watch/tests -v
+python -m unittest discover -s plugins/tetris/tests -v
 python -m unittest discover -s plugins/audiobookshelf/tests -v
 ```
 
