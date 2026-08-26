@@ -217,9 +217,11 @@ start_level = 1
 show_ghost = true
 ```
 
-Enable `tetris` with Mirador's `w` picker and give it at least 28 columns by 22
-rows. See [the game guide](plugins/tetris/README.md) for controls, scoring,
-records, and the full feature contract.
+Enable `tetris` with Mirador's `w` picker and give it at least 28 columns by 15
+rows. The complete playfield uses coloured half blocks below 22 rows and
+automatically expands when more height is available. See
+[the game guide](plugins/tetris/README.md) for controls, scoring, records, and
+the full feature contract.
 
 ## Trust boundary
 

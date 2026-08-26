@@ -9,12 +9,13 @@ from typing import Any
 
 from mirador_plugin_sdk import Binding, Frame, InputPolicy, KeyEvent, Line, Plugin, Span
 
-from .engine import BOARD_COLUMNS, VISIBLE_ROWS, PieceKind, PieceSource, TetrisGame
+from .engine import BOARD_COLUMNS, VISIBLE_ROWS, DisplayCell, PieceKind, PieceSource, TetrisGame
 from .settings import Settings
 from .state import Records, StateStore
 
 MIN_COLUMNS = 28
-MIN_ROWS = 22
+MIN_ROWS = 15
+FULL_HEIGHT_ROWS = VISIBLE_ROWS + 2
 
 PIECE_COLORS: dict[PieceKind, str] = {
     "I": "ansi:14",
@@ -212,7 +213,15 @@ class TetrisPlugin(Plugin):
         board_width = BOARD_COLUMNS * cell_width
         board_total = board_width + 2
         side_width = max(0, self._columns - board_total - 2)
-        side = self._side_text()
+        grid = self.game.display_grid(
+            show_ghost=self._settings.show_ghost if self._settings else True
+        )
+        board_rows = _render_board_rows(
+            grid,
+            cell_width,
+            compact=self._rows < FULL_HEIGHT_ROWS,
+        )
+        side = self._side_text(len(board_rows))
         lines: list[Line] = [
             Line(
                 (
@@ -221,16 +230,13 @@ class TetrisPlugin(Plugin):
                 )
             )
         ]
-        grid = self.game.display_grid(
-            show_ghost=self._settings.show_ghost if self._settings else True
-        )
-        overlay = self._overlay_lines(board_width)
-        for row_index, row in enumerate(grid):
+        overlay = self._overlay_lines(board_width, len(board_rows))
+        for row_index, rendered_spans in enumerate(board_rows):
             board_spans: tuple[Span, ...]
             if row_index in overlay:
                 board_spans = (Span(overlay[row_index], fg="theme:accent", bold=True),)
             else:
-                board_spans = tuple(_cell_span(cell, cell_width) for cell in row)
+                board_spans = rendered_spans
             lines.append(
                 Line(
                     (
@@ -257,11 +263,25 @@ class TetrisPlugin(Plugin):
             input=InputPolicy(keys=self._input_keys()),
         )
 
-    def _side_text(self) -> list[str]:
+    def _side_text(self, render_rows: int) -> list[str]:
         high = max(self._records.high_score, self.game.score)
         combo = f"COMBO ×{self.game.combo + 1}" if self.game.combo >= 0 else ""
         b2b = f"B2B ×{self.game.back_to_back}" if self.game.back_to_back else ""
         next_pieces = " ".join(self.game.next_pieces)
+        if render_rows < VISIBLE_ROWS:
+            chain = " ".join(part for part in (combo, b2b) if part)
+            return [
+                f"SCORE {self.game.score:,}",
+                f"HIGH {high:,}",
+                f"LEVEL {self.game.level}",
+                f"LINES {self.game.lines}",
+                chain,
+                f"HOLD {self.game.held or '—'}",
+                "NEXT",
+                next_pieces,
+                self.game.last_clear,
+                "h help",
+            ]
         values = ["" for _ in range(VISIBLE_ROWS)]
         values[0] = "SCORE"
         values[1] = f"{self.game.score:,}"
@@ -280,17 +300,18 @@ class TetrisPlugin(Plugin):
         values[19] = "h  help"
         return values
 
-    def _overlay_lines(self, board_width: int) -> dict[int, str]:
+    def _overlay_lines(self, board_width: int, render_rows: int) -> dict[int, str]:
+        first_row = max(0, (render_rows - 2) // 2)
         if self.game.game_over:
             return {
-                8: _center("GAME OVER", board_width),
-                9: _center("r restart", board_width),
+                first_row: _center("GAME OVER", board_width),
+                first_row + 1: _center("r restart", board_width),
             }
         if self.game.paused:
             reason = next(iter(sorted(self._pause_reasons)), "manual")
             return {
-                8: _center("PAUSED", board_width),
-                9: _center(reason, board_width),
+                first_row: _center("PAUSED", board_width),
+                first_row + 1: _center(reason, board_width),
             }
         return {}
 
@@ -336,26 +357,19 @@ class TetrisPlugin(Plugin):
     def _help_frame(self) -> Frame:
         lines = (
             Line.text("TETRIS CONTROLS", fg="theme:title", bold=True),
-            Line.text(""),
-            _help_line("← / →  a / d", "move"),
-            _help_line("↓  s", "soft drop (+1 per cell)"),
-            _help_line("Space", "hard drop (+2 per cell)"),
-            _help_line("↑  x", "rotate clockwise"),
-            _help_line("z", "rotate counter-clockwise"),
-            _help_line("c", "hold / swap piece"),
-            _help_line("p  Esc", "pause or resume"),
+            _help_line("← → / a d", "move"),
+            _help_line("↓ / s", "soft drop"),
+            _help_line("Space", "hard drop"),
+            _help_line("↑ / x", "rotate CW"),
+            _help_line("z", "rotate CCW"),
+            _help_line("c", "hold / swap"),
+            _help_line("p / Esc", "pause"),
             _help_line("r", "restart"),
-            _help_line("h", "close this help"),
+            _help_line("h / Esc", "close help"),
             Line.text(""),
-            Line.text(
-                "Five-piece preview · seven-bag randomizer · SRS wall kicks", fg="theme:muted"
-            ),
-            Line.text(
-                "Ghost piece · lock delay · combos · back-to-back · T-spins", fg="theme:muted"
-            ),
-            Line.text(
-                "Ctrl+C always exits Mirador and is never sent to the game.", fg="theme:muted"
-            ),
+            Line.text("7-bag · SRS · ghost · hold", fg="theme:muted"),
+            Line.text("combos · B2B · T-spins", fg="theme:muted"),
+            Line.text("Ctrl+C always exits Mirador", fg="theme:muted"),
         )
         return Frame(
             title="Tetris · Help",
@@ -390,6 +404,65 @@ def _cell_span(cell: tuple[PieceKind | None, bool], width: int) -> Span:
     return Span(token, fg=PIECE_COLORS[kind], bold=not ghost, dim=ghost)
 
 
+def _render_board_rows(
+    grid: list[list[DisplayCell]],
+    width: int,
+    *,
+    compact: bool,
+) -> list[tuple[Span, ...]]:
+    if not compact:
+        return [tuple(_cell_span(cell, width) for cell in row) for row in grid]
+    return [
+        tuple(
+            _half_block_span(upper_cell, lower_cell, width)
+            for upper_cell, lower_cell in zip(grid[index], grid[index + 1], strict=True)
+        )
+        for index in range(0, len(grid), 2)
+    ]
+
+
+def _half_block_span(upper: DisplayCell, lower: DisplayCell, width: int) -> Span:
+    upper_kind, upper_ghost = upper
+    lower_kind, lower_ghost = lower
+    if upper_kind is None:
+        if lower_kind is None:
+            return _cell_span((None, False), width)
+        return Span(
+            "▄" * width,
+            fg=PIECE_COLORS[lower_kind],
+            bold=not lower_ghost,
+            dim=lower_ghost,
+        )
+    if lower_kind is None:
+        return Span(
+            "▀" * width,
+            fg=PIECE_COLORS[upper_kind],
+            bold=not upper_ghost,
+            dim=upper_ghost,
+        )
+    if upper_kind == lower_kind and upper_ghost == lower_ghost:
+        return Span(
+            "█" * width,
+            fg=PIECE_COLORS[upper_kind],
+            bold=not upper_ghost,
+            dim=upper_ghost,
+        )
+    return Span(
+        "▀" * width,
+        fg=_half_colour(upper),
+        bg=_half_colour(lower),
+        bold=not upper_ghost and not lower_ghost,
+        dim=upper_ghost and lower_ghost,
+    )
+
+
+def _half_colour(cell: DisplayCell) -> str:
+    kind, ghost = cell
+    if kind is None:
+        raise ValueError("a half-block colour requires a tetromino")
+    return "theme:track" if ghost else PIECE_COLORS[kind]
+
+
 def _side_spans(text: str, width: int) -> tuple[Span, ...]:
     if width <= 0:
         return ()
@@ -399,7 +472,11 @@ def _side_spans(text: str, width: int) -> tuple[Span, ...]:
     )
     return (
         Span("  ", fg="theme:muted"),
-        Span(selected, fg=colour, bold=text in {"SCORE", "HIGH", "HOLD", "NEXT"}),
+        Span(
+            selected,
+            fg=colour,
+            bold=any(text.startswith(label) for label in ("SCORE", "HIGH", "HOLD", "NEXT")),
+        ),
     )
 
 

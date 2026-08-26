@@ -10,7 +10,13 @@ from typing import cast
 
 from mirador_plugin_sdk import Frame, KeyEvent
 from mirador_tetris.engine import PIECE_KINDS, PieceKind
-from mirador_tetris.plugin import MIN_COLUMNS, MIN_ROWS, TetrisPlugin
+from mirador_tetris.plugin import (
+    FULL_HEIGHT_ROWS,
+    MIN_COLUMNS,
+    MIN_ROWS,
+    TetrisPlugin,
+    _half_block_span,
+)
 
 
 class Clock:
@@ -76,7 +82,7 @@ class PluginTests(unittest.TestCase):
                 all(sum(len(span.text) for span in line.spans) <= 80 for line in frame.lines)
             )
 
-    def test_compact_panel_uses_single_cell_blocks_and_can_hide_the_ghost(self):
+    def test_compact_panel_fits_the_complete_board_into_the_minimum_height(self):
         with tempfile.TemporaryDirectory() as directory:
             plugin, _, _ = self.start(directory, show_ghost=False)
 
@@ -84,14 +90,42 @@ class PluginTests(unittest.TestCase):
 
             frame = plugin.frames[-1]
             text = [span.text for line in frame.lines for span in line.spans]
-            self.assertIn("█", text)
+            self.assertEqual(len(frame.lines), 12)
+            self.assertTrue(any(token in {"▀", "▄", "█"} for token in text))
             self.assertNotIn("░", text)
+            self.assertFalse(
+                any(
+                    span.dim and span.text in {"▀", "▄", "█"}
+                    for line in frame.lines
+                    for span in line.spans
+                )
+            )
             self.assertTrue(
                 all(
                     sum(len(span.text) for span in line.spans) <= MIN_COLUMNS
                     for line in frame.lines
                 )
             )
+
+    def test_renderer_uses_full_height_when_the_panel_has_room(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plugin, _, _ = self.start(directory)
+
+            plugin.on_resize(80, FULL_HEIGHT_ROWS - 1)
+            self.assertEqual(len(plugin.frames[-1].lines), 12)
+            plugin.on_resize(80, FULL_HEIGHT_ROWS)
+            self.assertEqual(len(plugin.frames[-1].lines), FULL_HEIGHT_ROWS)
+
+    def test_half_block_cells_preserve_both_tetromino_colours(self):
+        upper = _half_block_span(("I", False), (None, False), 1)
+        lower = _half_block_span((None, False), ("Z", False), 1)
+        mixed = _half_block_span(("I", False), ("Z", False), 1)
+        solid = _half_block_span(("T", False), ("T", False), 2)
+
+        self.assertEqual((upper.text, upper.fg), ("▀", "ansi:14"))
+        self.assertEqual((lower.text, lower.fg), ("▄", "ansi:9"))
+        self.assertEqual((mixed.text, mixed.fg, mixed.bg), ("▀", "ansi:14", "ansi:9"))
+        self.assertEqual((solid.text, solid.fg), ("██", "ansi:13"))
 
     def test_tick_applies_gravity_and_publishes_the_new_position(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -164,6 +198,13 @@ class PluginTests(unittest.TestCase):
             frame = plugin.frames[-1]
             self.assertTrue(plugin.game.paused)
             self.assertEqual(frame.title, "Tetris · Help")
+            self.assertLessEqual(len(frame.lines), MIN_ROWS)
+            self.assertTrue(
+                all(
+                    sum(len(span.text) for span in line.spans) <= MIN_COLUMNS
+                    for line in frame.lines
+                )
+            )
             self.assertEqual(tuple(frame.input.keys), ("h", "Esc", "r"))
             self.assertTrue(
                 any(

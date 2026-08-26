@@ -17,7 +17,9 @@ over protocol v1.
   restart, and game-over states;
 - persistent high score, best lines, best level, and games played in a small
   plugin-owned atomic JSON file; and
-- adaptive one- or two-cell-wide board rendering using Mirador theme colours.
+- adaptive one- or two-cell-wide board rendering using Mirador theme colours;
+  panels shorter than 22 rows pack two playfield rows into each terminal row
+  with coloured half blocks, so the complete board remains visible at 15 rows.
 
 The game performs no network I/O, opens no PTY, embeds no terminal controls,
 and runs no background process. Every frame is ordinary styled text that
@@ -59,8 +61,10 @@ makes the piece stream reproducible. An optional `state_file` overrides the
 cross-platform record path.
 
 Declare the plugin, restart Mirador, then enable `tetris` with the `w` picker.
-The playing area needs at least 28 columns by 22 rows; the game pauses and says
-what to resize when the panel is smaller.
+The playing area needs at least 28 columns by 15 rows. At 15–21 rows it uses
+the vertically compact half-block board; at 22 rows or more it automatically
+switches to the full-height board. The game pauses and says what to resize when
+the panel is smaller.
 
 ## Controls
 

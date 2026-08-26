@@ -19,7 +19,7 @@ class ProtocolTests(unittest.TestCase):
                     "config": {"seed": 7, "state_file": str(Path(directory) / "state.json")},
                     "cwd": directory,
                 },
-                {"type": "resize", "columns": 38, "rows": 24},
+                {"type": "resize", "columns": 28, "rows": 15},
                 {"type": "focus", "focused": True},
                 {"type": "key", "key": "Left", "code": "Left", "text": None, "modifiers": []},
                 {"type": "tick"},
@@ -50,7 +50,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(all("Ctrl+c" not in frame["input"]["keys"] for frame in frames))
         self.assertTrue(
             all(
-                sum(len(span["text"]) for span in line["spans"]) <= 38
+                sum(len(span["text"]) for span in line["spans"]) <= 28
                 for frame in frames[1:]
                 for line in frame["lines"]
             )
