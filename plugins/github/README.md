@@ -9,6 +9,9 @@ only meaningful completed outcomes in Mirador's Watch Log.
 
 - one `owner/name` repository, selected in the panel and remembered as
   non-secret state, or explicitly pinned in config;
+- an authenticated, type-to-filter picker for up to 100 recently updated
+  repositories the viewer owns, collaborates on, or can access through an
+  organization, with an exact `owner/name` fallback;
 - up to 50 open pull requests, ordered by most recently updated, while the
   counter still reports the repository's complete open-PR total;
 - draft/open state, check totals, and review decision in the list;
@@ -65,8 +68,10 @@ watch_reviews = true
 ```
 
 Declare the plugin, restart Mirador, and enable `github` with the `w` picker.
-The panel asks which `owner/name` repository to track before it authenticates,
-then remembers that non-secret choice. Press `c` later to choose another.
+After authentication, the panel loads a bounded repository picker. Type any
+part of an owner or repository name to filter, use the arrow keys, and press
+Enter. The non-secret choice is remembered. Press `g` later to reopen the
+picker without leaving the dashboard.
 
 For a permanently pinned panel, or for several repository panels, set
 `repository = "owner/project"` in each declaration. A pinned panel omits the
@@ -125,8 +130,14 @@ credential behavior belongs to this optional package, not Mirador core.
 | `Esc` | Leave expanded details |
 | `r` | Refresh now |
 | `o` | Open the selected pull request in the default browser |
-| `c` | Change the repository when it is not pinned in config |
-| `Ctrl+R` | Return from the token form to repository selection |
+| `g` | Open the repository picker when the panel is not pinned in config |
+
+Inside the repository picker, typing filters the visible list; the arrow keys,
+PageUp/PageDown, and the mouse wheel move the selection. Enter chooses, Ctrl+U
+clears the filter, Ctrl+R reloads, and Esc clears an active filter before
+cancelling a switch.
+When a repository is outside the returned list—or listing is unavailable—type
+its exact `owner/name` and press Enter.
 
 The normal panel is passive and claims only those keys. The login form uses
 capture and paste while it is visibly active. Ctrl+C is never available to the
@@ -134,9 +145,11 @@ plugin and always exits Mirador.
 
 ## Bounds and state
 
-Each refresh is one GraphQL response capped at 4 MiB. V1 retains at most 50
-pull requests and the first 100 current check contexts per pull request. Work
-runs on one bounded background queue, so GitHub latency never blocks Mirador's
+Each request is one GraphQL response capped at 4 MiB. Repository discovery
+retains at most 100 choices; a higher GitHub total is shown honestly in the
+counter and exact `owner/name` remains available. V1 retains at most 50 pull
+requests and the first 100 current check contexts per pull request. Work runs
+on one bounded background queue, so GitHub latency never blocks Mirador's
 protocol loop. GitHub's aggregate rollup remains authoritative when a detail
 list is truncated, so an unseen 101st check cannot create a false `CI passed`
 outcome.

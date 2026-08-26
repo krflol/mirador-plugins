@@ -11,6 +11,19 @@ ReviewState = Literal["none", "approved", "changes_requested", "review_required"
 
 
 @dataclass(frozen=True, slots=True)
+class RepositoryChoice:
+    name_with_owner: str
+    is_private: bool = False
+    is_archived: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryCatalog:
+    repositories: tuple[RepositoryChoice, ...] = ()
+    total_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class Check:
     name: str
     state: CheckState

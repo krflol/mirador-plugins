@@ -6,7 +6,13 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from mirador_github.api import MAX_RESPONSE_BYTES, ApiError, GitHubApi, parse_snapshot
+from mirador_github.api import (
+    MAX_RESPONSE_BYTES,
+    ApiError,
+    GitHubApi,
+    parse_repository_catalog,
+    parse_snapshot,
+)
 
 
 def check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS"):
@@ -67,6 +73,19 @@ def response(*pull_requests: dict, total_count: int | None = None):
     }
 
 
+def repository_response(*repositories: dict, total_count: int | None = None):
+    return {
+        "data": {
+            "viewer": {
+                "repositories": {
+                    "totalCount": len(repositories) if total_count is None else total_count,
+                    "nodes": list(repositories),
+                }
+            }
+        }
+    }
+
+
 class Response:
     def __init__(self, value: object, *, declared: int | None = None) -> None:
         self.encoded = json.dumps(value).encode("utf-8")
@@ -83,6 +102,67 @@ class Response:
 
 
 class ApiTests(unittest.TestCase):
+    def test_repository_catalog_is_bounded_typed_and_deduplicated(self):
+        catalog = parse_repository_catalog(
+            repository_response(
+                {
+                    "nameWithOwner": "acme/widget",
+                    "isPrivate": True,
+                    "isArchived": False,
+                    "updatedAt": "2026-08-26T12:00:00Z",
+                },
+                {"nameWithOwner": "ACME/widget"},
+                {"nameWithOwner": "invalid"},
+                {"nameWithOwner": "other/project", "isArchived": True},
+                total_count=84,
+            )
+        )
+
+        self.assertEqual(catalog.total_count, 84)
+        self.assertEqual(
+            [repository.name_with_owner for repository in catalog.repositories],
+            ["acme/widget", "other/project"],
+        )
+        self.assertTrue(catalog.repositories[0].is_private)
+        self.assertTrue(catalog.repositories[1].is_archived)
+
+        bounded = parse_repository_catalog(
+            repository_response(
+                *({"nameWithOwner": f"owner/repository-{index}"} for index in range(150)),
+                total_count=150,
+            ),
+            limit=1_000,
+        )
+        self.assertEqual(len(bounded.repositories), 100)
+        self.assertEqual(bounded.total_count, 150)
+
+    def test_client_requests_recent_accessible_repositories(self):
+        captured = []
+
+        def open_request(request, timeout):
+            captured.append((request, timeout))
+            return Response(
+                repository_response(
+                    {
+                        "nameWithOwner": "acme/widget",
+                        "isPrivate": False,
+                        "isArchived": False,
+                        "updatedAt": "2026-08-26T12:00:00Z",
+                    }
+                )
+            )
+
+        with patch("urllib.request.urlopen", side_effect=open_request):
+            catalog = GitHubApi(timeout=7).repositories("secret-token", limit=25)
+
+        self.assertEqual(catalog.repositories[0].name_with_owner, "acme/widget")
+        request, timeout = captured[0]
+        self.assertEqual(timeout, 7)
+        payload = json.loads(request.data)
+        self.assertEqual(payload["variables"], {"limit": 25})
+        self.assertIn("viewer", payload["query"])
+        self.assertIn("UPDATED_AT", payload["query"])
+
     def test_graphql_rollup_maps_checks_reviews_and_drafts(self):
         passed = [check_run(f"pass-{index}") for index in range(14)]
         mixed = [check_run(f"pass-{index}") for index in range(11)]

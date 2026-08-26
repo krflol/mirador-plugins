@@ -188,9 +188,11 @@ refresh_seconds = 60
 Authentication comes from `GH_TOKEN` / `GITHUB_TOKEN`, an existing
 `gh auth login`, or a masked ephemeral form inside the panel. Credentials are
 never valid config fields and are never saved. Enable `github` with the `w`
-picker, enter the `owner/project` you want to follow, and change it later with
-`c`. Users who want a permanently pinned or multi-panel layout can still put
-`repository = "owner/project"` in each declaration. See
+picker, authenticate, then choose from the searchable repository list. Press
+`g` later to switch; an exact `owner/project` entry remains available for
+repositories outside the bounded list. Users who want a permanently pinned or
+multi-panel layout can still put `repository = "owner/project"` in each
+declaration. See
 [the GitHub plugin guide](plugins/github/README.md) for read-only token
 permissions, controls, bounds, and Watch Log semantics.
 

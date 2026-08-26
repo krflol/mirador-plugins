@@ -8,10 +8,17 @@ from pathlib import Path
 
 from mirador_github.api import ApiError
 from mirador_github.auth import AuthError
-from mirador_github.models import Check, CheckSummary, PullRequest, RepositorySnapshot
+from mirador_github.models import (
+    Check,
+    CheckSummary,
+    PullRequest,
+    RepositoryCatalog,
+    RepositoryChoice,
+    RepositorySnapshot,
+)
 from mirador_github.plugin import GitHubPlugin
 from mirador_github.state import SavedState, StateStore
-from mirador_plugin_sdk import Frame, KeyEvent
+from mirador_plugin_sdk import Frame, KeyEvent, MouseEvent
 
 
 def key(name: str, *, text: str | None = None) -> KeyEvent:
@@ -59,18 +66,40 @@ def snapshot(*pull_requests: PullRequest) -> RepositorySnapshot:
 
 
 class FakeApi:
-    def __init__(self, value: RepositorySnapshot | Exception) -> None:
+    def __init__(
+        self,
+        value: RepositorySnapshot | Exception,
+        catalog: RepositoryCatalog | Exception | None = None,
+    ) -> None:
         self.value = value
+        self.catalog = catalog or RepositoryCatalog(
+            (
+                RepositoryChoice("acme/widget"),
+                RepositoryChoice("other/project", is_private=True),
+            ),
+            2,
+        )
         self.calls = 0
         self.tokens: list[str] = []
-        self.repositories: list[tuple[str, str, int]] = []
+        self.pull_request_repositories: list[tuple[str, str, int]] = []
+        self.catalog_calls = 0
+        self.catalog_tokens: list[str] = []
         self._lock = threading.Lock()
+
+    def repositories(self, token, *, limit=100):
+        with self._lock:
+            self.catalog_calls += 1
+            self.catalog_tokens.append(token)
+            value = self.catalog
+        if isinstance(value, Exception):
+            raise value
+        return value
 
     def pull_requests(self, token, owner, name, *, limit=20):
         with self._lock:
             self.calls += 1
             self.tokens.append(token)
-            self.repositories.append((owner, name, limit))
+            self.pull_request_repositories.append((owner, name, limit))
             value = self.value
         if isinstance(value, Exception):
             raise value
@@ -178,7 +207,7 @@ class PluginTests(unittest.TestCase):
             self.assertIn("#84 Improve the widget", rendered)
             self.assertFalse(frame.input.capture)
             self.assertTrue({"j", "k", "Enter", "r", "o"}.issubset(frame.input.keys))
-            self.assertNotIn("c", frame.input.keys)
+            self.assertNotIn("g", frame.input.keys)
             reserved = {
                 "q",
                 "Tab",
@@ -220,51 +249,112 @@ class PluginTests(unittest.TestCase):
             )
             self.addCleanup(plugin.on_shutdown)
 
-            setup = plugin.latest()
-            self.assertEqual(setup.title, "GitHub")
-            self.assertEqual(setup.counter, "setup")
-            self.assertTrue(setup.input.capture)
-            self.assertTrue(setup.input.paste)
-            self.assertEqual(api.calls, 0)
-
-            plugin.on_key(key("Enter"))
-            self.assertIn(
-                "owner/name",
-                "".join(span.text for line in plugin.latest().lines for span in line.spans),
-            )
-            plugin.on_paste("acme/widget\n")
-            plugin.on_key(key("Enter"))
-
             login = plugin.latest()
+            self.assertEqual(login.title, "GitHub")
             self.assertEqual(login.counter, "login")
-            self.assertEqual(login.title, "GitHub · acme/widget")
-            self.assertIn("Ctrl+R", {binding.key for binding in login.bindings})
+            self.assertTrue(login.input.capture)
+            self.assertTrue(login.input.paste)
             self.assertEqual(api.calls, 0)
-            self.assertEqual(StateStore(state).load().repository, "acme/widget")
+            self.assertEqual(api.catalog_calls, 0)
 
             plugin.on_paste("secret")
             plugin.on_key(key("Enter"))
-            wait_for(lambda: plugin.latest().counter == "1 open", "selected repository")
-            self.assertEqual(api.repositories, [("acme", "widget", 20)])
-            self.assertIn("c", plugin.latest().input.keys)
+            wait_for(lambda: api.catalog_calls == 1, "repository catalog")
+            wait_for(lambda: plugin.latest().counter == "2 repos", "repository picker")
 
-            plugin.on_key(key("c"))
-            self.assertEqual(plugin.latest().counter, "setup")
+            picker = plugin.latest()
+            rendered = "\n".join(span.text for line in picker.lines for span in line.spans)
+            self.assertEqual(picker.title, "GitHub · repositories")
+            self.assertTrue(picker.input.capture)
+            self.assertTrue(picker.input.paste)
+            self.assertTrue(picker.input.mouse)
+            self.assertEqual((picker.cursor.column, picker.cursor.row), (8, 0))
+            self.assertIn("acme/widget", rendered)
+            self.assertIn("other/project", rendered)
+            self.assertIn("private", rendered)
+            self.assertEqual(api.calls, 0)
+
+            plugin.on_resize(30, 8)
+            compact = plugin.latest()
+            self.assertLessEqual(len(compact.lines), 8)
+            self.assertTrue(
+                all(sum(len(span.text) for span in line.spans) <= 30 for line in compact.lines)
+            )
+            plugin.on_resize(80, 24)
+
+            plugin.on_key(key("j"))
+            self.assertEqual(plugin._repository_query, "j")
+            plugin.on_key(key("Esc"))
+            self.assertEqual(plugin._repository_query, "")
+
+            plugin.on_mouse(MouseEvent("scroll_down", None, 0, 0, ()))
+            self.assertEqual(plugin._repository_selected, 1)
+            plugin.on_mouse(MouseEvent("scroll_up", None, 0, 0, ()))
+            self.assertEqual(plugin._repository_selected, 0)
+
+            plugin.on_key(key("Enter"))
+            wait_for(lambda: plugin.latest().counter == "1 open", "selected repository")
+            self.assertEqual(api.pull_request_repositories, [("acme", "widget", 20)])
+            self.assertEqual(StateStore(state).load().repository, "acme/widget")
+            self.assertIn("g", plugin.latest().input.keys)
+
+            plugin.on_key(key("g"))
+            wait_for(lambda: api.catalog_calls == 2, "refreshed repository catalog")
+            wait_for(lambda: plugin.latest().counter == "2 repos", "repository switcher")
             plugin._last_attempt = 0.0
             plugin.on_tick()
-            self.assertEqual(plugin.latest().counter, "setup")
+            self.assertEqual(plugin.latest().counter, "2 repos")
             self.assertEqual(api.calls, 1)
-            plugin.on_key(key("Ctrl+u"))
-            plugin.on_paste("other/project")
+            plugin.on_paste("other")
+            self.assertEqual(plugin.latest().counter, "1 matches")
             plugin.on_key(key("Enter"))
             wait_for(lambda: api.calls == 2, "changed repository")
 
-            self.assertEqual(api.repositories[-1], ("other", "project", 20))
+            self.assertEqual(api.pull_request_repositories[-1], ("other", "project", 20))
             self.assertEqual(plugin.latest().title, "GitHub · other/project")
             self.assertEqual(plugin.watched, [])
             saved = StateStore(state).load()
             self.assertEqual(saved.repository, "other/project")
             self.assertTrue(saved.initialized)
+
+            plugin.on_key(key("g"))
+            wait_for(lambda: plugin.latest().counter == "2 repos", "picker reopen")
+            plugin.on_paste("other")
+            plugin.on_key(key("Esc"))
+            self.assertEqual(plugin.latest().title, "GitHub · repositories")
+            self.assertEqual(plugin.latest().counter, "2 repos")
+            plugin.on_key(key("Esc"))
+            self.assertEqual(plugin.latest().title, "GitHub · other/project")
+
+    def test_repository_picker_falls_back_to_an_exact_owner_and_name(self):
+        api = FakeApi(
+            snapshot(),
+            catalog=ApiError("repository listing was denied", status=403),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            plugin = Harness(api, environment={"GITHUB_TOKEN": "secret"})
+            plugin.on_start(
+                {
+                    "state_file": str(Path(directory) / "github.json"),
+                    "use_gh_auth": False,
+                },
+                directory,
+            )
+            self.addCleanup(plugin.on_shutdown)
+            wait_for(
+                lambda: (
+                    plugin.latest().title == "GitHub · repositories"
+                    and "exact owner/name"
+                    in "".join(span.text for line in plugin.latest().lines for span in line.spans)
+                ),
+                "manual repository fallback",
+            )
+
+            plugin.on_paste("manual/project")
+            plugin.on_key(key("Enter"))
+            wait_for(lambda: plugin.latest().counter.startswith("0 open"), "manual repository")
+
+            self.assertEqual(api.pull_request_repositories, [("manual", "project", 20)])
 
     def test_unconfigured_panel_reuses_its_remembered_repository(self):
         api = FakeApi(snapshot())
@@ -380,6 +470,27 @@ class PluginTests(unittest.TestCase):
             now[0] = 161.0
             plugin.on_tick()
             wait_for(lambda: api.calls == 2, "scheduled refresh after GitHub CLI auth")
+
+    def test_gh_auth_opens_the_repository_picker_when_nothing_is_selected(self):
+        api = FakeApi(snapshot())
+        calls = []
+
+        def gh_token(command, timeout):
+            calls.append((tuple(command), timeout))
+            return "from-gh"
+
+        with tempfile.TemporaryDirectory() as directory:
+            plugin = Harness(api, environment={}, gh_token_provider=gh_token)
+            plugin.on_start(
+                {"state_file": str(Path(directory) / "state.json")},
+                directory,
+            )
+            self.addCleanup(plugin.on_shutdown)
+            wait_for(lambda: plugin.latest().counter == "2 repos", "gh repository picker")
+
+            self.assertEqual(calls, [(("gh",), 15.0)])
+            self.assertEqual(api.catalog_tokens, ["from-gh"])
+            self.assertEqual(api.calls, 0)
 
     def test_failed_gh_auth_and_rejected_api_token_return_to_login(self):
         with tempfile.TemporaryDirectory() as directory:

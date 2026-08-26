@@ -25,14 +25,6 @@ class ProtocolTests(unittest.TestCase):
                 },
                 {"type": "resize", "columns": 45, "rows": 12},
                 {"type": "focus", "focused": True},
-                {"type": "paste", "text": "acme/widget"},
-                {
-                    "type": "key",
-                    "key": "Enter",
-                    "code": "Enter",
-                    "text": None,
-                    "modifiers": [],
-                },
                 {"type": "paste", "text": "protocol-secret-token"},
                 {
                     "type": "key",
@@ -59,12 +51,10 @@ class ProtocolTests(unittest.TestCase):
                 timeout=10,
                 env=environment,
             )
-            state = json.loads((Path(directory) / "state.json").read_text(encoding="utf-8"))
 
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
         self.assertEqual(result.stderr, b"")
         self.assertNotIn(b"protocol-secret-token", result.stdout)
-        self.assertEqual(state["repository"], "acme/widget")
         output: list[dict[str, Any]] = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(output[0]["type"], "ready")
         self.assertEqual(output[0]["protocol"], 1)

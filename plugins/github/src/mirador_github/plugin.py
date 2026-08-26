@@ -11,11 +11,27 @@ import webbrowser
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
-from mirador_plugin_sdk import Binding, Frame, InputPolicy, KeyEvent, Line, Plugin, Span
+from mirador_plugin_sdk import (
+    Binding,
+    Cursor,
+    Frame,
+    InputPolicy,
+    KeyEvent,
+    Line,
+    MouseEvent,
+    Plugin,
+    Span,
+)
 
 from .api import ApiError, GitHubApi
 from .auth import AuthError, token_from_gh
-from .models import Check, PullRequest, RepositorySnapshot
+from .models import (
+    Check,
+    PullRequest,
+    RepositoryCatalog,
+    RepositoryChoice,
+    RepositorySnapshot,
+)
 from .settings import Settings, normalize_repository
 from .state import SavedState, StateStore, completed_transitions, next_state
 
@@ -25,6 +41,8 @@ MAX_JOBS = 8
 
 
 class GitHubClient(Protocol):
+    def repositories(self, token: str, *, limit: int = 100) -> RepositoryCatalog: ...
+
     def pull_requests(
         self,
         token: str,
@@ -71,7 +89,12 @@ class GitHubPlugin(Plugin):
         self._store: StateStore | None = None
         self._saved = SavedState()
         self._repository: str | None = None
-        self._repository_entry = ""
+        self._repositories: tuple[RepositoryChoice, ...] = ()
+        self._repository_total = 0
+        self._repository_query = ""
+        self._repository_selected = 0
+        self._repository_loading = False
+        self._repository_return: tuple[str, str | None, str | None] | None = None
         self._token: str | None = None
         self._token_entry = ""
         self._auth_source = ""
@@ -98,10 +121,7 @@ class GitHubPlugin(Plugin):
             daemon=True,
         )
         self._worker.start()
-        if self._repository is None:
-            self._phase = "repository"
-        else:
-            self._begin_authentication()
+        self._begin_authentication()
         self._publish_frame()
 
     def on_resize(self, columns: int, rows: int) -> None:
@@ -136,11 +156,11 @@ class GitHubPlugin(Plugin):
             self._queue_refresh()
         elif key == "o":
             self._queue_open()
-        elif key == "c" and phase in {"ready", "error"}:
+        elif key == "g" and phase in {"ready", "error"}:
             with self._lock:
                 settings = self._settings
             if settings is not None and settings.repository is None:
-                self._show_repository_form()
+                self._show_repository_picker(refresh=True)
         elif key == "a" and phase == "error":
             with self._lock:
                 self._token = None
@@ -153,13 +173,22 @@ class GitHubPlugin(Plugin):
     def on_paste(self, text: str) -> None:
         with self._lock:
             if self._phase == "repository":
-                self._repository_entry = _repository_text(self._repository_entry + text)
+                self._repository_query = _repository_text(self._repository_query + text)
+                self._repository_selected = 0
                 self._error = None
             elif self._phase == "login":
                 self._token_entry = _token_text(self._token_entry + text)
                 self._error = None
             else:
                 return
+        self._publish_frame()
+
+    def on_mouse(self, event: MouseEvent) -> None:
+        with self._lock:
+            repository_picker = self._phase == "repository"
+        if not repository_picker or event.kind not in {"scroll_up", "scroll_down"}:
+            return
+        self._move_repository_selection(-1 if event.kind == "scroll_up" else 1)
         self._publish_frame()
 
     def on_tick(self) -> None:
@@ -182,7 +211,7 @@ class GitHubPlugin(Plugin):
         with self._lock:
             self._token = None
             self._token_entry = ""
-            self._repository_entry = ""
+            self._repository_query = ""
         try:
             self._jobs.put_nowait(None)
         except queue.Full:
@@ -193,14 +222,10 @@ class GitHubPlugin(Plugin):
 
     def _login_key(self, event: KeyEvent) -> None:
         submit = False
-        choose_repository = False
         with self._lock:
             if self._phase != "login":
                 return
-            if event.key in {"Ctrl+r", "Ctrl+R"}:
-                settings = self._settings
-                choose_repository = settings is not None and settings.repository is None
-            elif event.key == "Enter":
+            if event.key == "Enter":
                 if not self._token_entry:
                     self._error = "Paste a GitHub token first"
                 else:
@@ -218,51 +243,122 @@ class GitHubPlugin(Plugin):
             elif event.text and not {"Ctrl", "Alt"}.intersection(event.modifiers):
                 self._token_entry = _token_text(self._token_entry + event.text)
                 self._error = None
-        if choose_repository:
-            self._show_repository_form()
-            self._publish_frame()
-            return
         if submit:
-            self._queue_refresh()
+            self._after_authentication()
         self._publish_frame()
 
     def _repository_key(self, event: KeyEvent) -> None:
         selected: str | None = None
+        cancel = False
+        reload_repositories = False
         with self._lock:
             if self._phase != "repository":
                 return
-            if event.key == "Enter":
-                try:
-                    selected = normalize_repository(self._repository_entry)
-                except ValueError as error:
-                    self._error = str(error)
+            choices = _filtered_repositories(self._repositories, self._repository_query)
+            if event.key == "Up":
+                self._repository_selected = max(0, self._repository_selected - 1)
+            elif event.key == "Down":
+                self._repository_selected = min(
+                    max(0, len(choices) - 1), self._repository_selected + 1
+                )
+            elif event.key == "PageUp":
+                self._repository_selected = max(0, self._repository_selected - 8)
+            elif event.key == "PageDown":
+                self._repository_selected = min(
+                    max(0, len(choices) - 1), self._repository_selected + 8
+                )
+            elif event.key == "Enter":
+                selected = _chosen_repository(
+                    self._repository_query,
+                    choices,
+                    self._repository_selected,
+                )
+                if selected is None:
+                    self._error = "No match; choose a result or enter an exact owner/name"
             elif event.key == "Backspace":
-                self._repository_entry = self._repository_entry[:-1]
+                self._repository_query = self._repository_query[:-1]
+                self._repository_selected = 0
                 self._error = None
-            elif event.key in {"Ctrl+u", "Ctrl+U", "Esc"}:
-                self._repository_entry = ""
+            elif event.key in {"Ctrl+u", "Ctrl+U"}:
+                self._repository_query = ""
+                self._repository_selected = 0
                 self._error = None
+            elif event.key in {"Ctrl+r", "Ctrl+R"}:
+                reload_repositories = True
+            elif event.key == "Esc":
+                if self._repository_query:
+                    self._repository_query = ""
+                    self._repository_selected = 0
+                    self._error = None
+                else:
+                    cancel = self._repository_return is not None
             elif event.text and not {"Ctrl", "Alt"}.intersection(event.modifiers):
-                self._repository_entry = _repository_text(self._repository_entry + event.text)
+                self._repository_query = _repository_text(self._repository_query + event.text)
+                self._repository_selected = 0
                 self._error = None
-        if selected is not None:
+        if cancel:
+            self._cancel_repository_picker()
+        elif reload_repositories:
+            self._queue_repositories()
+        elif selected is not None:
             self._select_repository(selected)
         self._publish_frame()
 
-    def _show_repository_form(self) -> None:
+    def _move_repository_selection(self, amount: int) -> None:
         with self._lock:
-            if {"auth", "refresh"}.intersection(self._job_tags):
+            choices = _filtered_repositories(self._repositories, self._repository_query)
+            self._repository_selected = min(
+                max(0, len(choices) - 1),
+                max(0, self._repository_selected + amount),
+            )
+
+    def _show_repository_picker(self, *, refresh: bool) -> None:
+        with self._lock:
+            if "refresh" in self._job_tags:
                 return
+            if self._phase != "repository":
+                self._repository_return = (
+                    (
+                        self._phase,
+                        self._error,
+                        self._notice,
+                    )
+                    if self._repository is not None
+                    else None
+                )
             self._phase = "repository"
-            self._repository_entry = self._repository or ""
+            self._repository_query = ""
+            choices = _filtered_repositories(self._repositories, "")
+            self._repository_selected = next(
+                (
+                    index
+                    for index, choice in enumerate(choices)
+                    if choice.name_with_owner.casefold() == (self._repository or "").casefold()
+                ),
+                0,
+            )
             self._error = None
             self._notice = None
+        if refresh:
+            self._queue_repositories()
+
+    def _cancel_repository_picker(self) -> None:
+        with self._lock:
+            if self._repository_return is None:
+                return
+            phase, error, notice = self._repository_return
+            self._phase = phase
+            self._error = error
+            self._notice = notice
+            self._repository_query = ""
+            self._repository_return = None
 
     def _select_repository(self, repository: str) -> None:
         with self._lock:
             changed = repository != self._repository
             self._repository = repository
-            self._repository_entry = ""
+            self._repository_query = ""
+            self._repository_return = None
             self._error = None
             self._notice = None
             if changed:
@@ -282,30 +378,35 @@ class GitHubPlugin(Plugin):
     def _begin_authentication(self) -> None:
         settings = self._require_settings()
         with self._lock:
-            if self._repository is None:
-                self._phase = "repository"
-                return
             if self._token is not None:
                 self._phase = "starting"
-                refresh = True
+                authenticated = True
             else:
                 token = settings.token(self._environment)
                 if token:
                     self._token = token
                     self._auth_source = "environment"
                     self._phase = "starting"
-                    refresh = True
+                    authenticated = True
                 else:
-                    refresh = False
+                    authenticated = False
                     if settings.use_gh_auth:
                         self._phase = "authenticating"
                         self._notice = "Checking GitHub CLI authentication…"
                     else:
                         self._phase = "login"
-        if refresh:
-            self._queue_refresh()
+        if authenticated:
+            self._after_authentication()
         elif settings.use_gh_auth:
             self._enqueue("auth", self._authenticate_with_gh)
+
+    def _after_authentication(self) -> None:
+        with self._lock:
+            repository = self._repository
+        if repository is None:
+            self._show_repository_picker(refresh=True)
+        else:
+            self._queue_refresh()
 
     def _authenticate_with_gh(self) -> None:
         settings = self._require_settings()
@@ -314,7 +415,49 @@ class GitHubPlugin(Plugin):
             self._token = token
             self._auth_source = "GitHub CLI"
             self._notice = None
-        self._refresh_now()
+        self._after_authentication()
+
+    def _queue_repositories(self) -> bool:
+        with self._lock:
+            if self._token is None:
+                self._phase = "login"
+                return False
+            if "repositories" in self._job_tags:
+                return False
+            self._phase = "repository"
+            self._repository_loading = True
+            self._error = None
+            self._notice = None
+        return self._enqueue("repositories", self._load_repositories)
+
+    def _load_repositories(self) -> None:
+        api = self._require_api()
+        with self._lock:
+            token = self._token
+            repository = self._repository
+        if token is None:
+            raise ApiError("GitHub authentication is required", status=401)
+        catalog = api.repositories(token, limit=100)
+        choices = catalog.repositories
+        if repository is not None and all(
+            choice.name_with_owner.casefold() != repository.casefold() for choice in choices
+        ):
+            choices = (RepositoryChoice(repository), *choices)
+        with self._lock:
+            self._repositories = choices
+            self._repository_total = max(catalog.total_count, len(choices))
+            self._repository_loading = False
+            if self._phase == "repository":
+                filtered = _filtered_repositories(choices, self._repository_query)
+                self._repository_selected = next(
+                    (
+                        index
+                        for index, choice in enumerate(filtered)
+                        if choice.name_with_owner.casefold() == (repository or "").casefold()
+                    ),
+                    0,
+                )
+                self._error = None
 
     def _queue_refresh(self) -> bool:
         with self._lock:
@@ -326,7 +469,7 @@ class GitHubPlugin(Plugin):
             if self._token is None:
                 self._phase = "login"
                 return False
-            if "refresh" in self._job_tags or "auth" in self._job_tags:
+            if "refresh" in self._job_tags:
                 return False
             self._phase = "refreshing" if self._snapshot_value is not None else "loading"
             self._error = None
@@ -423,7 +566,8 @@ class GitHubPlugin(Plugin):
             with self._lock:
                 self._job_tags.discard(tag)
                 self._error = "GitHub work queue is full"
-                self._phase = "error"
+                self._repository_loading = False
+                self._phase = "repository" if tag == "repositories" else "error"
             return False
         return True
 
@@ -438,31 +582,53 @@ class GitHubPlugin(Plugin):
             except AuthError as error:
                 with self._lock:
                     self._phase = "login"
+                    self._repository_loading = False
                     self._error = str(error)
                     self._notice = None
             except ApiError as error:
                 with self._lock:
-                    self._error = str(error)
-                    self._notice = None
                     if error.status == 401:
                         self._token = None
                         self._token_entry = ""
+                        self._repository_loading = False
                         self._phase = "login"
-                    elif tag != "open":
-                        self._phase = "error"
+                        self._error = str(error)
+                        self._notice = None
+                    elif tag == "repositories":
+                        self._repository_loading = False
+                        if self._phase == "repository":
+                            self._error = f"{error}; enter an exact owner/name instead"
+                            self._notice = None
+                    else:
+                        self._error = str(error)
+                        self._notice = None
+                        if tag != "open":
+                            self._phase = "error"
             except (OSError, ValueError) as error:
                 with self._lock:
-                    self._error = _one_line(error, 512)
-                    self._notice = None
-                    if tag != "open":
-                        self._phase = "error"
+                    if tag == "repositories":
+                        self._repository_loading = False
+                        if self._phase == "repository":
+                            self._error = _one_line(error, 512)
+                            self._notice = None
+                    else:
+                        self._error = _one_line(error, 512)
+                        self._notice = None
+                        if tag != "open":
+                            self._phase = "error"
             except Exception as error:
                 self.log(f"unexpected GitHub worker error: {type(error).__name__}")
                 with self._lock:
-                    self._error = "Unexpected GitHub plugin error"
-                    self._notice = None
-                    if tag != "open":
-                        self._phase = "error"
+                    if tag == "repositories":
+                        self._repository_loading = False
+                        if self._phase == "repository":
+                            self._error = "Unexpected GitHub plugin error"
+                            self._notice = None
+                    else:
+                        self._error = "Unexpected GitHub plugin error"
+                        self._notice = None
+                        if tag != "open":
+                            self._phase = "error"
             finally:
                 with self._lock:
                     self._job_tags.discard(tag)
@@ -476,7 +642,12 @@ class GitHubPlugin(Plugin):
             settings = self._settings
             phase = self._phase
             repository = self._repository
-            repository_entry = self._repository_entry
+            repository_query = self._repository_query
+            repositories = self._repositories
+            repository_total = self._repository_total
+            repository_selected = self._repository_selected
+            repository_loading = self._repository_loading
+            repository_cancellable = self._repository_return is not None
             token_entry = self._token_entry
             error = self._error
             notice = self._notice
@@ -488,15 +659,20 @@ class GitHubPlugin(Plugin):
             auth_source = self._auth_source
         if phase == "repository":
             return _repository_frame(
-                repository_entry=repository_entry,
+                repositories=repositories,
+                total_count=repository_total,
+                query=repository_query,
+                selected=repository_selected,
+                current=repository,
+                loading=repository_loading,
+                cancellable=repository_cancellable,
                 error=error,
                 columns=columns,
+                rows=rows,
             )
-        repository_label = repository or "choose repository"
         if phase in {"login", "authenticating"}:
             return _auth_frame(
-                repository=repository_label,
-                repository_mutable=settings is not None and settings.repository is None,
+                repository=repository,
                 token_entry=token_entry,
                 authenticating=phase == "authenticating",
                 error=error,
@@ -543,8 +719,8 @@ class GitHubPlugin(Plugin):
         if phase == "error":
             bindings.append(Binding("a", "sign in again"))
         if settings is not None and settings.repository is None:
-            keys.append("c")
-            bindings.append(Binding("c", "repository"))
+            keys.append("g")
+            bindings.append(Binding("g", "repositories"))
         open_count = snapshot.open_count if snapshot is not None else len(pull_requests)
         counter = (
             f"{open_count} open"
@@ -556,7 +732,7 @@ class GitHubPlugin(Plugin):
         if auth_source and phase == "ready" and not pull_requests:
             counter = f"0 open · {auth_source}"
         return Frame(
-            title=f"GitHub · {repository_label}",
+            title=f"GitHub · {repository or 'repository'}",
             counter=counter,
             lines=tuple(lines[: max(1, rows)]),
             bindings=tuple(bindings),
@@ -599,44 +775,143 @@ class GitHubPlugin(Plugin):
 
 def _repository_frame(
     *,
-    repository_entry: str,
+    repositories: tuple[RepositoryChoice, ...],
+    total_count: int,
+    query: str,
+    selected: int,
+    current: str | None,
+    loading: bool,
+    cancellable: bool,
     error: str | None,
     columns: int,
+    rows: int,
 ) -> Frame:
+    choices = _filtered_repositories(repositories, query)
+    selected = min(max(0, selected), max(0, len(choices) - 1))
     lines = [
-        Line.text("Choose a GitHub repository", fg="theme:label", bold=True),
-        Line.text(
-            _fit("Track one repository in this panel, written as owner/name.", columns),
-            fg="theme:muted",
-        ),
-        Line.text(
-            _fit("This non-secret choice is remembered by the plugin.", columns),
-            fg="theme:muted",
-        ),
-        Line.text(""),
         Line.from_spans(
-            Span("› Repository: ", fg="theme:accent", bold=True),
-            Span(_fit(repository_entry or " ", max(1, columns - 14)), reversed=True),
+            Span("› Find: ", fg="theme:accent", bold=True),
+            Span(_fit(query or " ", max(1, columns - 8)), reversed=True),
+        ),
+        Line.text(
+            _fit("Type to filter, or enter an exact owner/name.", columns),
+            fg="theme:muted",
         ),
     ]
     if error:
-        lines.extend((Line.text(""), Line.text(_fit(error, columns), fg="theme:error")))
-    return Frame(
-        title="GitHub",
-        counter="setup",
-        lines=tuple(lines),
-        bindings=(
-            Binding("Enter", "track", True),
-            Binding("Ctrl+U", "clear"),
-        ),
-        input=InputPolicy(capture=True, paste=True),
+        lines.append(Line.text(_fit(error, columns), fg="theme:error"))
+    elif loading:
+        lines.append(Line.text("Refreshing repositories…", fg="theme:accent"))
+    elif current:
+        lines.append(Line.text(_fit(f"Current · {current}", columns), fg="theme:muted"))
+    else:
+        lines.append(Line.text("Choose what this panel tracks.", fg="theme:muted"))
+    available = max(1, rows - len(lines))
+    if choices:
+        start = min(max(0, selected - available + 1), max(0, len(choices) - available))
+        lines.extend(
+            _repository_line(
+                choice,
+                selected=index == selected,
+                current=current,
+                columns=columns,
+            )
+            for index, choice in enumerate(choices[start : start + available], start=start)
+        )
+    elif query:
+        try:
+            exact = normalize_repository(query)
+        except ValueError:
+            lines.append(Line.text("No matches", fg="theme:muted"))
+        else:
+            lines.append(
+                Line.text(
+                    _fit(f"Press Enter to track {exact}", columns),
+                    fg="theme:accent",
+                )
+            )
+    elif not loading:
+        lines.append(Line.text("No repositories returned", fg="theme:muted"))
+    bindings = [
+        Binding("↑ / ↓", "select", True),
+        Binding("Enter", "track"),
+        Binding("Ctrl+R", "reload"),
+        Binding("Ctrl+U", "clear"),
+    ]
+    if cancellable:
+        bindings.append(Binding("Esc", "cancel"))
+    shown = len(repositories)
+    counter = (
+        "loading"
+        if loading
+        else f"{len(choices)} matches"
+        if query
+        else f"{shown}/{total_count} repos"
+        if total_count > shown
+        else f"{shown} repos"
     )
+    return Frame(
+        title="GitHub · repositories",
+        counter=counter,
+        lines=tuple(lines[: max(1, rows)]),
+        bindings=tuple(bindings),
+        input=InputPolicy(capture=True, paste=True, mouse=True),
+        cursor=Cursor(min(max(0, columns - 1), 8 + len(query)), 0),
+    )
+
+
+def _repository_line(
+    repository: RepositoryChoice,
+    *,
+    selected: bool,
+    current: str | None,
+    columns: int,
+) -> Line:
+    labels = []
+    if current and repository.name_with_owner.casefold() == current.casefold():
+        labels.append("current")
+    if repository.is_private:
+        labels.append("private")
+    if repository.is_archived:
+        labels.append("archived")
+    suffix = f" · {', '.join(labels)}" if labels else ""
+    marker = "›" if selected else " "
+    return Line.text(
+        _fit(f"{marker} {repository.name_with_owner}{suffix}", columns),
+        fg="theme:accent" if selected else "theme:text",
+        bold=selected,
+    )
+
+
+def _filtered_repositories(
+    repositories: tuple[RepositoryChoice, ...], query: str
+) -> tuple[RepositoryChoice, ...]:
+    selected = query.casefold()
+    if not selected:
+        return repositories
+    return tuple(
+        repository
+        for repository in repositories
+        if selected in repository.name_with_owner.casefold()
+    )
+
+
+def _chosen_repository(
+    query: str,
+    choices: tuple[RepositoryChoice, ...],
+    selected: int,
+) -> str | None:
+    if choices:
+        return choices[min(max(0, selected), len(choices) - 1)].name_with_owner
+    try:
+        return normalize_repository(query)
+    except ValueError:
+        return None
 
 
 def _auth_frame(
     *,
-    repository: str,
-    repository_mutable: bool,
+    repository: str | None,
     token_entry: str,
     authenticating: bool,
     error: str | None,
@@ -644,7 +919,13 @@ def _auth_frame(
 ) -> Frame:
     lines = [
         Line.text("Connect to GitHub", fg="theme:label", bold=True),
-        Line.text(_fit(repository, columns), fg="theme:muted"),
+        Line.text(
+            _fit(
+                repository or "Sign in to browse repositories and choose what this panel tracks.",
+                columns,
+            ),
+            fg="theme:muted",
+        ),
         Line.text(
             _fit("The token remains in this plugin process and is never saved.", columns),
             fg="theme:muted",
@@ -678,14 +959,15 @@ def _auth_frame(
             Binding("Enter", "connect", True),
             Binding("Ctrl+U", "clear"),
         )
-        if repository_mutable:
-            bindings += (Binding("Ctrl+R", "repository"),)
     return Frame(
-        title=f"GitHub · {repository}",
+        title=f"GitHub · {repository}" if repository else "GitHub",
         counter="authenticating" if authenticating else "login",
         lines=tuple(lines),
         bindings=bindings,
         input=input_policy,
+        cursor=(
+            None if authenticating else Cursor(min(max(0, columns - 1), 9 + len(token_entry)), 4)
+        ),
     )
 
 

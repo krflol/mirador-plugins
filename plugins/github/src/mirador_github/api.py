@@ -1,4 +1,4 @@
-"""Bounded GraphQL client for one repository's open pull requests."""
+"""Bounded GraphQL client for repository discovery and open pull requests."""
 
 from __future__ import annotations
 
@@ -15,16 +15,38 @@ from .models import (
     CheckState,
     CheckSummary,
     PullRequest,
+    RepositoryCatalog,
+    RepositoryChoice,
     RepositorySnapshot,
     ReviewState,
     RollupState,
 )
+from .settings import normalize_repository
 
 GRAPHQL_URL = "https://api.github.com/graphql"
 USER_AGENT = "mirador-github/0.1.0"
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_ERROR_BYTES = 16 * 1024
 MAX_CHECKS_PER_PULL_REQUEST = 100
+MAX_REPOSITORIES = 100
+
+REPOSITORY_QUERY = """
+query MiradorRepositories($limit: Int!) {
+  viewer {
+    repositories(
+      first: $limit
+      orderBy: {field: UPDATED_AT, direction: DESC}
+    ) {
+      totalCount
+      nodes {
+        nameWithOwner
+        isPrivate
+        isArchived
+      }
+    }
+  }
+}
+""".strip()
 
 PULL_REQUEST_QUERY = """
 query MiradorPullRequests($owner: String!, $name: String!, $limit: Int!) {
@@ -96,15 +118,31 @@ class GitHubApi:
         bounded_limit = min(50, max(1, limit))
         value = self._request(
             token,
+            query=PULL_REQUEST_QUERY,
             variables={"owner": owner, "name": name, "limit": bounded_limit},
         )
         return parse_snapshot(value, f"{owner}/{name}", limit=bounded_limit)
 
-    def _request(self, token: str, *, variables: Mapping[str, Any]) -> Any:
+    def repositories(self, token: str, *, limit: int = MAX_REPOSITORIES) -> RepositoryCatalog:
+        bounded_limit = min(MAX_REPOSITORIES, max(1, limit))
+        value = self._request(
+            token,
+            query=REPOSITORY_QUERY,
+            variables={"limit": bounded_limit},
+        )
+        return parse_repository_catalog(value, limit=bounded_limit)
+
+    def _request(
+        self,
+        token: str,
+        *,
+        query: str,
+        variables: Mapping[str, Any],
+    ) -> Any:
         if not token or any(character.isspace() for character in token):
             raise ApiError("GitHub token is empty or malformed", status=401)
         body = json.dumps(
-            {"query": PULL_REQUEST_QUERY, "variables": dict(variables)},
+            {"query": query, "variables": dict(variables)},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
@@ -141,6 +179,52 @@ class GitHubApi:
             return json.loads(encoded.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ApiError("GitHub returned invalid JSON") from None
+
+
+def parse_repository_catalog(value: Any, *, limit: int = MAX_REPOSITORIES) -> RepositoryCatalog:
+    if not isinstance(value, dict):
+        raise ApiError("GitHub returned an invalid GraphQL response")
+    errors = value.get("errors")
+    if isinstance(errors, list) and errors:
+        first = errors[0]
+        message = first.get("message") if isinstance(first, dict) else first
+        raise ApiError(f"GitHub GraphQL error: {_one_line(message, 512)}")
+    data = value.get("data")
+    viewer = data.get("viewer") if isinstance(data, dict) else None
+    connection = viewer.get("repositories") if isinstance(viewer, dict) else None
+    if not isinstance(connection, dict):
+        raise ApiError("GitHub returned an invalid repository list")
+    nodes = connection.get("nodes")
+    if not isinstance(nodes, list):
+        raise ApiError("GitHub returned an invalid repository list")
+    repositories: list[RepositoryChoice] = []
+    seen: set[str] = set()
+    for node in nodes[: min(MAX_REPOSITORIES, max(1, limit))]:
+        if not isinstance(node, dict):
+            continue
+        try:
+            name = normalize_repository(node.get("nameWithOwner"))
+        except ValueError:
+            continue
+        folded = name.casefold()
+        if folded in seen:
+            continue
+        seen.add(folded)
+        repositories.append(
+            RepositoryChoice(
+                name_with_owner=name,
+                is_private=node.get("isPrivate") is True,
+                is_archived=node.get("isArchived") is True,
+            )
+        )
+    total_count = connection.get("totalCount")
+    if (
+        isinstance(total_count, bool)
+        or not isinstance(total_count, int)
+        or total_count < len(repositories)
+    ):
+        total_count = len(repositories)
+    return RepositoryCatalog(tuple(repositories), total_count)
 
 
 def parse_snapshot(value: Any, repository: str, *, limit: int = 20) -> RepositorySnapshot:
