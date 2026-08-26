@@ -16,10 +16,11 @@ from mirador_plugin_sdk import Binding, Frame, InputPolicy, KeyEvent, Line, Plug
 from .api import ApiError, GitHubApi
 from .auth import AuthError, token_from_gh
 from .models import Check, PullRequest, RepositorySnapshot
-from .settings import Settings
+from .settings import Settings, normalize_repository
 from .state import SavedState, StateStore, completed_transitions, next_state
 
 MAX_TOKEN_CHARACTERS = 4_096
+MAX_REPOSITORY_CHARACTERS = 140
 MAX_JOBS = 8
 
 
@@ -69,6 +70,8 @@ class GitHubPlugin(Plugin):
         self._api: GitHubClient | None = None
         self._store: StateStore | None = None
         self._saved = SavedState()
+        self._repository: str | None = None
+        self._repository_entry = ""
         self._token: str | None = None
         self._token_entry = ""
         self._auth_source = ""
@@ -88,23 +91,17 @@ class GitHubPlugin(Plugin):
         self._api = self._api_factory(settings.timeout_seconds)
         self._store = StateStore(settings.state_file)
         self._saved = self._store.load(settings.repository)
+        self._repository = settings.repository or self._saved.repository or None
         self._worker = threading.Thread(
             target=self._worker_loop,
             name="mirador-github-worker",
             daemon=True,
         )
         self._worker.start()
-        token = settings.token(self._environment)
-        if token:
-            self._token = token
-            self._auth_source = "environment"
-            self._queue_refresh()
-        elif settings.use_gh_auth:
-            self._phase = "authenticating"
-            self._notice = "Checking GitHub CLI authentication…"
-            self._enqueue("auth", self._authenticate_with_gh)
+        if self._repository is None:
+            self._phase = "repository"
         else:
-            self._phase = "login"
+            self._begin_authentication()
         self._publish_frame()
 
     def on_resize(self, columns: int, rows: int) -> None:
@@ -117,6 +114,9 @@ class GitHubPlugin(Plugin):
     def on_key(self, event: KeyEvent) -> None:
         with self._lock:
             phase = self._phase
+        if phase == "repository":
+            self._repository_key(event)
+            return
         if phase == "login":
             self._login_key(event)
             return
@@ -136,6 +136,11 @@ class GitHubPlugin(Plugin):
             self._queue_refresh()
         elif key == "o":
             self._queue_open()
+        elif key == "c" and phase in {"ready", "error"}:
+            with self._lock:
+                settings = self._settings
+            if settings is not None and settings.repository is None:
+                self._show_repository_form()
         elif key == "a" and phase == "error":
             with self._lock:
                 self._token = None
@@ -147,10 +152,14 @@ class GitHubPlugin(Plugin):
 
     def on_paste(self, text: str) -> None:
         with self._lock:
-            if self._phase != "login":
+            if self._phase == "repository":
+                self._repository_entry = _repository_text(self._repository_entry + text)
+                self._error = None
+            elif self._phase == "login":
+                self._token_entry = _token_text(self._token_entry + text)
+                self._error = None
+            else:
                 return
-            self._token_entry = _token_text(self._token_entry + text)
-            self._error = None
         self._publish_frame()
 
     def on_tick(self) -> None:
@@ -158,7 +167,9 @@ class GitHubPlugin(Plugin):
             settings = self._settings
             due = (
                 settings is not None
+                and self._repository is not None
                 and self._token is not None
+                and self._phase in {"ready", "error"}
                 and "refresh" not in self._job_tags
                 and self._clock() - self._last_attempt >= settings.refresh_seconds
             )
@@ -171,6 +182,7 @@ class GitHubPlugin(Plugin):
         with self._lock:
             self._token = None
             self._token_entry = ""
+            self._repository_entry = ""
         try:
             self._jobs.put_nowait(None)
         except queue.Full:
@@ -181,10 +193,14 @@ class GitHubPlugin(Plugin):
 
     def _login_key(self, event: KeyEvent) -> None:
         submit = False
+        choose_repository = False
         with self._lock:
             if self._phase != "login":
                 return
-            if event.key == "Enter":
+            if event.key in {"Ctrl+r", "Ctrl+R"}:
+                settings = self._settings
+                choose_repository = settings is not None and settings.repository is None
+            elif event.key == "Enter":
                 if not self._token_entry:
                     self._error = "Paste a GitHub token first"
                 else:
@@ -202,9 +218,94 @@ class GitHubPlugin(Plugin):
             elif event.text and not {"Ctrl", "Alt"}.intersection(event.modifiers):
                 self._token_entry = _token_text(self._token_entry + event.text)
                 self._error = None
+        if choose_repository:
+            self._show_repository_form()
+            self._publish_frame()
+            return
         if submit:
             self._queue_refresh()
         self._publish_frame()
+
+    def _repository_key(self, event: KeyEvent) -> None:
+        selected: str | None = None
+        with self._lock:
+            if self._phase != "repository":
+                return
+            if event.key == "Enter":
+                try:
+                    selected = normalize_repository(self._repository_entry)
+                except ValueError as error:
+                    self._error = str(error)
+            elif event.key == "Backspace":
+                self._repository_entry = self._repository_entry[:-1]
+                self._error = None
+            elif event.key in {"Ctrl+u", "Ctrl+U", "Esc"}:
+                self._repository_entry = ""
+                self._error = None
+            elif event.text and not {"Ctrl", "Alt"}.intersection(event.modifiers):
+                self._repository_entry = _repository_text(self._repository_entry + event.text)
+                self._error = None
+        if selected is not None:
+            self._select_repository(selected)
+        self._publish_frame()
+
+    def _show_repository_form(self) -> None:
+        with self._lock:
+            if {"auth", "refresh"}.intersection(self._job_tags):
+                return
+            self._phase = "repository"
+            self._repository_entry = self._repository or ""
+            self._error = None
+            self._notice = None
+
+    def _select_repository(self, repository: str) -> None:
+        with self._lock:
+            changed = repository != self._repository
+            self._repository = repository
+            self._repository_entry = ""
+            self._error = None
+            self._notice = None
+            if changed:
+                self._saved = SavedState(repository=repository)
+                self._snapshot_value = None
+                self._selected = 0
+                self._details = False
+            saved = self._saved
+            store = self._store
+        if store is not None:
+            try:
+                store.save(saved)
+            except (OSError, ValueError) as error:
+                self.log(f"could not remember GitHub repository choice: {error}")
+        self._begin_authentication()
+
+    def _begin_authentication(self) -> None:
+        settings = self._require_settings()
+        with self._lock:
+            if self._repository is None:
+                self._phase = "repository"
+                return
+            if self._token is not None:
+                self._phase = "starting"
+                refresh = True
+            else:
+                token = settings.token(self._environment)
+                if token:
+                    self._token = token
+                    self._auth_source = "environment"
+                    self._phase = "starting"
+                    refresh = True
+                else:
+                    refresh = False
+                    if settings.use_gh_auth:
+                        self._phase = "authenticating"
+                        self._notice = "Checking GitHub CLI authentication…"
+                    else:
+                        self._phase = "login"
+        if refresh:
+            self._queue_refresh()
+        elif settings.use_gh_auth:
+            self._enqueue("auth", self._authenticate_with_gh)
 
     def _authenticate_with_gh(self) -> None:
         settings = self._require_settings()
@@ -217,6 +318,11 @@ class GitHubPlugin(Plugin):
 
     def _queue_refresh(self) -> bool:
         with self._lock:
+            if self._phase == "repository":
+                return False
+            if self._repository is None:
+                self._phase = "repository"
+                return False
             if self._token is None:
                 self._phase = "login"
                 return False
@@ -235,17 +341,21 @@ class GitHubPlugin(Plugin):
             self._last_attempt = self._clock()
             token = self._token
             previous = self._saved
+            repository = self._repository
         if token is None:
             raise ApiError("GitHub authentication is required", status=401)
+        if repository is None:
+            raise ApiError("Choose a GitHub repository first")
+        owner, name = repository.split("/", 1)
         snapshot = api.pull_requests(
             token,
-            settings.owner,
-            settings.name,
+            owner,
+            name,
             limit=settings.max_pull_requests,
         )
-        saved = next_state(settings.repository, snapshot.pull_requests)
+        saved = next_state(repository, snapshot.pull_requests)
         messages = completed_transitions(
-            settings.name,
+            name,
             previous,
             snapshot.pull_requests,
             watch_checks=settings.watch_checks,
@@ -259,6 +369,8 @@ class GitHubPlugin(Plugin):
             except (OSError, ValueError) as error:
                 state_error = error
         with self._lock:
+            if self._repository != repository:
+                return
             selected_number = self._selected_pull_request_number()
             self._snapshot_value = snapshot
             self._saved = saved
@@ -363,6 +475,8 @@ class GitHubPlugin(Plugin):
         with self._lock:
             settings = self._settings
             phase = self._phase
+            repository = self._repository
+            repository_entry = self._repository_entry
             token_entry = self._token_entry
             error = self._error
             notice = self._notice
@@ -372,10 +486,17 @@ class GitHubPlugin(Plugin):
             columns = self._columns
             rows = self._rows
             auth_source = self._auth_source
-        repository = settings.repository if settings is not None else "repository"
+        if phase == "repository":
+            return _repository_frame(
+                repository_entry=repository_entry,
+                error=error,
+                columns=columns,
+            )
+        repository_label = repository or "choose repository"
         if phase in {"login", "authenticating"}:
             return _auth_frame(
-                repository=repository,
+                repository=repository_label,
+                repository_mutable=settings is not None and settings.repository is None,
                 token_entry=token_entry,
                 authenticating=phase == "authenticating",
                 error=error,
@@ -421,6 +542,9 @@ class GitHubPlugin(Plugin):
                 keys.append("Esc")
         if phase == "error":
             bindings.append(Binding("a", "sign in again"))
+        if settings is not None and settings.repository is None:
+            keys.append("c")
+            bindings.append(Binding("c", "repository"))
         open_count = snapshot.open_count if snapshot is not None else len(pull_requests)
         counter = (
             f"{open_count} open"
@@ -432,7 +556,7 @@ class GitHubPlugin(Plugin):
         if auth_source and phase == "ready" and not pull_requests:
             counter = f"0 open · {auth_source}"
         return Frame(
-            title=f"GitHub · {repository}",
+            title=f"GitHub · {repository_label}",
             counter=counter,
             lines=tuple(lines[: max(1, rows)]),
             bindings=tuple(bindings),
@@ -473,9 +597,46 @@ class GitHubPlugin(Plugin):
         return self._api
 
 
+def _repository_frame(
+    *,
+    repository_entry: str,
+    error: str | None,
+    columns: int,
+) -> Frame:
+    lines = [
+        Line.text("Choose a GitHub repository", fg="theme:label", bold=True),
+        Line.text(
+            _fit("Track one repository in this panel, written as owner/name.", columns),
+            fg="theme:muted",
+        ),
+        Line.text(
+            _fit("This non-secret choice is remembered by the plugin.", columns),
+            fg="theme:muted",
+        ),
+        Line.text(""),
+        Line.from_spans(
+            Span("› Repository: ", fg="theme:accent", bold=True),
+            Span(_fit(repository_entry or " ", max(1, columns - 14)), reversed=True),
+        ),
+    ]
+    if error:
+        lines.extend((Line.text(""), Line.text(_fit(error, columns), fg="theme:error")))
+    return Frame(
+        title="GitHub",
+        counter="setup",
+        lines=tuple(lines),
+        bindings=(
+            Binding("Enter", "track", True),
+            Binding("Ctrl+U", "clear"),
+        ),
+        input=InputPolicy(capture=True, paste=True),
+    )
+
+
 def _auth_frame(
     *,
     repository: str,
+    repository_mutable: bool,
     token_entry: str,
     authenticating: bool,
     error: str | None,
@@ -517,6 +678,8 @@ def _auth_frame(
             Binding("Enter", "connect", True),
             Binding("Ctrl+U", "clear"),
         )
+        if repository_mutable:
+            bindings += (Binding("Ctrl+R", "repository"),)
     return Frame(
         title=f"GitHub · {repository}",
         counter="authenticating" if authenticating else "login",
@@ -654,6 +817,14 @@ def _token_text(value: str) -> str:
         for character in value
         if not character.isspace() and unicodedata.category(character) != "Cc"
     )[:MAX_TOKEN_CHARACTERS]
+
+
+def _repository_text(value: str) -> str:
+    return "".join(
+        character
+        for character in value
+        if not character.isspace() and unicodedata.category(character) != "Cc"
+    )[:MAX_REPOSITORY_CHARACTERS]
 
 
 def _one_line(value: object, limit: int) -> str:

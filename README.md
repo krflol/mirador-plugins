@@ -172,25 +172,27 @@ observer use case.
 
 ### GitHub pull requests
 
-The read-only GitHub panel follows one explicitly configured repository. It
+The read-only GitHub panel follows one repository chosen by its user. It
 shows open pull requests, rolled-up CI, review decisions and check details, and
 hands only completed CI/review transitions to Mirador's Watch Log.
 
 ```toml
 [[plugins]]
-id = "github-project"
+id = "github"
 command = ["C:\\path\\to\\mirador-plugins\\.venv\\Scripts\\mirador-github.exe"]
 
 [plugins.config]
-repository = "owner/project"
 refresh_seconds = 60
 ```
 
 Authentication comes from `GH_TOKEN` / `GITHUB_TOKEN`, an existing
 `gh auth login`, or a masked ephemeral form inside the panel. Credentials are
-never valid config fields and are never saved. Enable `github-project` with
-the `w` picker. See [the GitHub plugin guide](plugins/github/README.md) for
-read-only token permissions, controls, bounds, and Watch Log semantics.
+never valid config fields and are never saved. Enable `github` with the `w`
+picker, enter the `owner/project` you want to follow, and change it later with
+`c`. Users who want a permanently pinned or multi-panel layout can still put
+`repository = "owner/project"` in each declaration. See
+[the GitHub plugin guide](plugins/github/README.md) for read-only token
+permissions, controls, bounds, and Watch Log semantics.
 
 ### Audiobookshelf client
 

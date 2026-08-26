@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import PullRequest, ReviewState, RollupState
+from .settings import normalize_repository
 
 STATE_VERSION = 1
 MAX_STATE_BYTES = 64 * 1024
@@ -49,16 +50,16 @@ class StateStore:
         self.path = path
         self._lock = threading.Lock()
 
-    def load(self, repository: str) -> SavedState:
+    def load(self, repository: str | None = None) -> SavedState:
         with self._lock:
             try:
                 with self.path.open("rb") as stream:
                     encoded = stream.read(MAX_STATE_BYTES + 1)
                 if len(encoded) > MAX_STATE_BYTES:
-                    return SavedState(repository=repository)
+                    return SavedState(repository=repository or "")
                 value = json.loads(encoded.decode("utf-8"))
             except (FileNotFoundError, OSError, UnicodeError, json.JSONDecodeError):
-                return SavedState(repository=repository)
+                return SavedState(repository=repository or "")
         return _parse_state(value, repository)
 
     def save(self, state: SavedState) -> None:
@@ -141,14 +142,20 @@ def completed_transitions(
     return tuple(messages)
 
 
-def _parse_state(value: Any, repository: str) -> SavedState:
+def _parse_state(value: Any, repository: str | None) -> SavedState:
+    fallback = repository or ""
     if (
         not isinstance(value, dict)
         or value.get("version") != STATE_VERSION
-        or value.get("repository") != repository
         or not isinstance(value.get("initialized"), bool)
         or not isinstance(value.get("outcomes", []), list)
     ):
+        return SavedState(repository=fallback)
+    try:
+        saved_repository = normalize_repository(value.get("repository"))
+    except ValueError:
+        return SavedState(repository=fallback)
+    if repository is not None and saved_repository != repository:
         return SavedState(repository=repository)
     outcomes: list[Outcome] = []
     for item in value.get("outcomes", [])[:MAX_OUTCOMES]:
@@ -168,4 +175,4 @@ def _parse_state(value: Any, repository: str) -> SavedState:
             and review in _REVIEW_STATES
         ):
             outcomes.append(Outcome(number, head_sha, checks, review))
-    return SavedState(repository, value["initialized"], tuple(outcomes))
+    return SavedState(saved_repository, value["initialized"], tuple(outcomes))

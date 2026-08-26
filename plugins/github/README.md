@@ -1,13 +1,14 @@
 # Mirador GitHub
 
 A deliberately narrow GitHub pull-request dashboard for Mirador external-panel
-protocol v1. One configured repository becomes one bounded panel: open pull
+protocol v1. One user-selected repository becomes one bounded panel: open pull
 requests, rolled-up checks, current review decision, selected-PR details, and
 only meaningful completed outcomes in Mirador's Watch Log.
 
 ## V1 scope
 
-- one explicitly configured `owner/name` repository;
+- one `owner/name` repository, selected in the panel and remembered as
+  non-secret state, or explicitly pinned in config;
 - up to 50 open pull requests, ordered by most recently updated, while the
   counter still reports the repository's complete open-PR total;
 - draft/open state, check totals, and review decision in the list;
@@ -53,25 +54,31 @@ On Linux or macOS, use `.venv/bin/python` and forward-slash paths.
 
 ```toml
 [[plugins]]
-id = "github-fullbleed"
+id = "github"
 command = ["C:\\path\\to\\mirador-plugins\\.venv\\Scripts\\mirador-github.exe"]
 
 [plugins.config]
-repository = "fullbleed-engine/fullbleed-official"
 refresh_seconds = 60
 max_pull_requests = 20
 watch_checks = true
 watch_reviews = true
 ```
 
-Declare the plugin, restart Mirador, and enable `github-fullbleed` with the `w`
-picker. Additional repositories are additional explicit plugin declarations;
-v1 does not scan an account or organization.
+Declare the plugin, restart Mirador, and enable `github` with the `w` picker.
+The panel asks which `owner/name` repository to track before it authenticates,
+then remembers that non-secret choice. Press `c` later to choose another.
+
+For a permanently pinned panel, or for several repository panels, set
+`repository = "owner/project"` in each declaration. A pinned panel omits the
+runtime repository control. V1 never scans an account or organization. Give
+interactive declarations distinct `state_file` paths if you configure more
+than one without pinning them.
 
 Optional settings are:
 
 | Setting | Default | Bound |
 | --- | --- | --- |
+| `repository` | selected in panel | optional `owner/name` pin |
 | `refresh_seconds` | `60` | 30–3600 seconds |
 | `max_pull_requests` | `20` | 1–50 open PRs |
 | `timeout_seconds` | `15` | 1–60 seconds |
@@ -97,7 +104,7 @@ the plugin's state file, logged, placed in a frame, or sent to the Watch Log.
 Mirador routes captured text and paste directly to the configured plugin
 process; it does not interpret the credential.
 
-A fine-grained token should be read-only and restricted to the configured
+A fine-grained token should be read-only and restricted to the selected
 repository. Grant only the permissions GitHub reports as necessary for the
 pull requests, reviews, and status checks this GraphQL query reads. GitHub's
 [GraphQL authentication guide](https://docs.github.com/en/graphql/guides/forming-calls-with-graphql#authenticating-with-graphql)
@@ -118,6 +125,8 @@ credential behavior belongs to this optional package, not Mirador core.
 | `Esc` | Leave expanded details |
 | `r` | Refresh now |
 | `o` | Open the selected pull request in the default browser |
+| `c` | Change the repository when it is not pinned in config |
+| `Ctrl+R` | Return from the token form to repository selection |
 
 The normal panel is passive and claims only those keys. The login form uses
 capture and paste while it is visibly active. Ctrl+C is never available to the
@@ -132,8 +141,10 @@ protocol loop. GitHub's aggregate rollup remains authoritative when a detail
 list is truncated, so an unseen 101st check cannot create a false `CI passed`
 outcome.
 
-Only PR number, head SHA, check rollup state, and review state are persisted.
-By default the file is named `github-owner-repository.json` under
+Only the selected repository plus PR number, head SHA, check rollup state, and
+review state are persisted. The selected repository is not a credential.
+By default an interactive panel uses `github.json`; a pinned panel uses
+`github-owner-repository.json`. The file lives under
 `%APPDATA%\mirador\plugins` on Windows,
 `~/Library/Application Support/mirador/plugins` on macOS, or
 `$XDG_DATA_HOME/mirador/plugins` on Linux. It is capped at 64 KiB and written

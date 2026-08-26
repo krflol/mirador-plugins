@@ -50,11 +50,19 @@ def pull_request(
 
 
 class SettingsTests(unittest.TestCase):
+    def test_repository_is_optional_and_uses_a_generic_state_file(self):
+        settings = Settings.from_config({}, "")
+
+        self.assertIsNone(settings.repository)
+        self.assertIsNone(settings.owner)
+        self.assertIsNone(settings.name)
+        self.assertEqual(settings.state_file.name, "github.json")
+
     def test_configuration_is_strict_typed_and_cross_platform(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Settings.from_config(
                 {
-                    "repository": "fullbleed-engine/fullbleed",
+                    "repository": "acme/widget",
                     "refresh_seconds": 90,
                     "max_pull_requests": 12,
                     "timeout_seconds": 8,
@@ -68,7 +76,7 @@ class SettingsTests(unittest.TestCase):
                 directory,
             )
 
-            self.assertEqual((settings.owner, settings.name), ("fullbleed-engine", "fullbleed"))
+            self.assertEqual((settings.owner, settings.name), ("acme", "widget"))
             self.assertEqual(settings.state_file, (Path(directory) / "github.json").resolve())
             self.assertEqual(settings.token({"MY_GITHUB_TOKEN": " chosen "}), "chosen")
             self.assertEqual(settings.token({"GH_TOKEN": "fallback"}), "fallback")
@@ -180,6 +188,7 @@ class StateTests(unittest.TestCase):
             state = next_state("acme/widget", (pull_request(4, checks="success"),))
             store.save(state)
             self.assertEqual(store.load("acme/widget"), state)
+            self.assertEqual(store.load(), state)
             self.assertFalse(store.load("other/repo").initialized)
 
             path.write_text("not json", encoding="utf-8")

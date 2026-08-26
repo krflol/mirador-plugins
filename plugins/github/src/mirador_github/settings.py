@@ -29,9 +29,9 @@ _FORBIDDEN = {"token", "github_token", "pat", "password"}
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    repository: str
-    owner: str
-    name: str
+    repository: str | None
+    owner: str | None
+    name: str | None
     refresh_seconds: int
     max_pull_requests: int
     timeout_seconds: float
@@ -55,14 +55,12 @@ class Settings:
         if unknown:
             names = ", ".join(f"`{name}`" for name in unknown)
             raise ValueError(f"GitHub config contains unknown setting(s): {names}")
-        repository = config.get("repository")
-        if not isinstance(repository, str) or not REPOSITORY.fullmatch(repository.strip()):
-            raise ValueError("GitHub `repository` must be written as `owner/name`")
-        repository = repository.strip()
-        owner, name = repository.split("/", 1)
+        repository_value = config.get("repository")
+        repository = None if repository_value is None else normalize_repository(repository_value)
+        owner, name = repository.split("/", 1) if repository is not None else (None, None)
         state_value = config.get("state_file")
         if state_value is None:
-            state_file = default_state_path(owner, name)
+            state_file = default_state_path(repository)
         elif isinstance(state_value, str) and state_value.strip():
             state_file = Path(state_value).expanduser()
             if not state_file.is_absolute():
@@ -100,14 +98,24 @@ class Settings:
         return None
 
 
-def default_state_path(owner: str, name: str) -> Path:
+def normalize_repository(value: Any) -> str:
+    if not isinstance(value, str) or not REPOSITORY.fullmatch(value.strip()):
+        raise ValueError("GitHub `repository` must be written as `owner/name`")
+    return value.strip()
+
+
+def default_state_path(repository: str | None = None) -> Path:
     if sys.platform == "win32":
         root = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
     elif sys.platform == "darwin":
         root = Path.home() / "Library" / "Application Support"
     else:
         root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    filename = f"github-{owner.casefold()}-{name.casefold()}.json"
+    if repository is None:
+        filename = "github.json"
+    else:
+        owner, name = repository.split("/", 1)
+        filename = f"github-{owner.casefold()}-{name.casefold()}.json"
     return root / "mirador" / "plugins" / filename
 
 

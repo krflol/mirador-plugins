@@ -10,6 +10,7 @@ from mirador_github.api import ApiError
 from mirador_github.auth import AuthError
 from mirador_github.models import Check, CheckSummary, PullRequest, RepositorySnapshot
 from mirador_github.plugin import GitHubPlugin
+from mirador_github.state import SavedState, StateStore
 from mirador_plugin_sdk import Frame, KeyEvent
 
 
@@ -62,12 +63,14 @@ class FakeApi:
         self.value = value
         self.calls = 0
         self.tokens: list[str] = []
+        self.repositories: list[tuple[str, str, int]] = []
         self._lock = threading.Lock()
 
     def pull_requests(self, token, owner, name, *, limit=20):
         with self._lock:
             self.calls += 1
             self.tokens.append(token)
+            self.repositories.append((owner, name, limit))
             value = self.value
         if isinstance(value, Exception):
             raise value
@@ -175,6 +178,7 @@ class PluginTests(unittest.TestCase):
             self.assertIn("#84 Improve the widget", rendered)
             self.assertFalse(frame.input.capture)
             self.assertTrue({"j", "k", "Enter", "r", "o"}.issubset(frame.input.keys))
+            self.assertNotIn("c", frame.input.keys)
             reserved = {
                 "q",
                 "Tab",
@@ -201,6 +205,85 @@ class PluginTests(unittest.TestCase):
             plugin.on_key(key("o"))
             wait_for(lambda: bool(opened), "browser open")
             self.assertEqual(opened, ["https://github.com/acme/widget/pull/81"])
+
+    def test_unconfigured_panel_asks_remembers_and_can_change_repository(self):
+        api = FakeApi(snapshot(pull_request(1, checks="success", review="approved")))
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "github.json"
+            plugin = Harness(api, environment={})
+            plugin.on_start(
+                {
+                    "state_file": str(state),
+                    "use_gh_auth": False,
+                },
+                directory,
+            )
+            self.addCleanup(plugin.on_shutdown)
+
+            setup = plugin.latest()
+            self.assertEqual(setup.title, "GitHub")
+            self.assertEqual(setup.counter, "setup")
+            self.assertTrue(setup.input.capture)
+            self.assertTrue(setup.input.paste)
+            self.assertEqual(api.calls, 0)
+
+            plugin.on_key(key("Enter"))
+            self.assertIn(
+                "owner/name",
+                "".join(span.text for line in plugin.latest().lines for span in line.spans),
+            )
+            plugin.on_paste("acme/widget\n")
+            plugin.on_key(key("Enter"))
+
+            login = plugin.latest()
+            self.assertEqual(login.counter, "login")
+            self.assertEqual(login.title, "GitHub · acme/widget")
+            self.assertIn("Ctrl+R", {binding.key for binding in login.bindings})
+            self.assertEqual(api.calls, 0)
+            self.assertEqual(StateStore(state).load().repository, "acme/widget")
+
+            plugin.on_paste("secret")
+            plugin.on_key(key("Enter"))
+            wait_for(lambda: plugin.latest().counter == "1 open", "selected repository")
+            self.assertEqual(api.repositories, [("acme", "widget", 20)])
+            self.assertIn("c", plugin.latest().input.keys)
+
+            plugin.on_key(key("c"))
+            self.assertEqual(plugin.latest().counter, "setup")
+            plugin._last_attempt = 0.0
+            plugin.on_tick()
+            self.assertEqual(plugin.latest().counter, "setup")
+            self.assertEqual(api.calls, 1)
+            plugin.on_key(key("Ctrl+u"))
+            plugin.on_paste("other/project")
+            plugin.on_key(key("Enter"))
+            wait_for(lambda: api.calls == 2, "changed repository")
+
+            self.assertEqual(api.repositories[-1], ("other", "project", 20))
+            self.assertEqual(plugin.latest().title, "GitHub · other/project")
+            self.assertEqual(plugin.watched, [])
+            saved = StateStore(state).load()
+            self.assertEqual(saved.repository, "other/project")
+            self.assertTrue(saved.initialized)
+
+    def test_unconfigured_panel_reuses_its_remembered_repository(self):
+        api = FakeApi(snapshot())
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "github.json"
+            StateStore(state).save(SavedState(repository="acme/widget"))
+            plugin = Harness(api, environment={})
+            plugin.on_start(
+                {
+                    "state_file": str(state),
+                    "use_gh_auth": False,
+                },
+                directory,
+            )
+            self.addCleanup(plugin.on_shutdown)
+
+            self.assertEqual(plugin.latest().counter, "login")
+            self.assertEqual(plugin.latest().title, "GitHub · acme/widget")
+            self.assertEqual(api.calls, 0)
 
     def test_refresh_watches_only_ci_passed_and_review_approved(self):
         api = FakeApi(snapshot(pull_request(81), pull_request(84, checks="failure", review="none")))
