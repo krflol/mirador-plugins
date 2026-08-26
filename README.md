@@ -18,6 +18,7 @@ mirador (Rust, no Python dependency)
 optional plugin process
     ├── mirador-plugin-sdk (Python convenience layer)
     ├── mirador-process-watch (dashboard-native process observer)
+    ├── mirador-github (pull requests + completed outcomes)
     ├── mirador-terminal (unsupported historical PTY boundary experiment)
     │   ├── ConPTY via pywinpty on Windows
     │   └── POSIX PTY via ptyprocess on Linux/macOS
@@ -40,6 +41,7 @@ version: use Mirador 1.6.0 or a later release that advertises protocol v1.
 | --- | --- |
 | Python SDK | Protocol v1 |
 | Process watcher | Supported protocol-v1 widget |
+| GitHub pull requests | Supported protocol-v1 widget |
 | Audiobookshelf client | Supported protocol-v1 widget |
 | Terminal experiment | Unsupported boundary experiment; PTYs are outside the v1 contract |
 
@@ -53,6 +55,9 @@ version: use Mirador 1.6.0 or a later release that advertises protocol v1.
 - `plugins/process-watch`: a non-interactive command runner with bounded
   output, duration and exit reporting, cancellation, and native Watch Log
   completion events. It uses no PTY and never claims arbitrary keys or Ctrl+C.
+- `plugins/github`: a read-only, single-repository pull-request dashboard with
+  rolled-up checks, review decisions, bounded background GraphQL refreshes,
+  ephemeral authentication, and completed-outcome Watch Log events.
 - `plugins/audiobookshelf`: an intentionally out-of-core client that browses
   an Audiobookshelf-compatible library, controls playback through a private
   local mpv IPC channel, and synchronizes listening progress. Credentials stay
@@ -74,6 +79,7 @@ On Windows PowerShell:
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .\sdk\python
 .\.venv\Scripts\python -m pip install -e .\plugins\process-watch
+.\.venv\Scripts\python -m pip install -e .\plugins\github
 .\.venv\Scripts\python -m pip install -e .\plugins\audiobookshelf
 ```
 
@@ -83,6 +89,7 @@ On Linux or macOS:
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ./sdk/python
 .venv/bin/python -m pip install -e ./plugins/process-watch
+.venv/bin/python -m pip install -e ./plugins/github
 .venv/bin/python -m pip install -e ./plugins/audiobookshelf
 ```
 
@@ -163,9 +170,31 @@ The same declaration works on Linux and macOS with the virtual environment's
 closed deliberately: a command that prompts is a terminal use case, not an
 observer use case.
 
+### GitHub pull requests
+
+The read-only GitHub panel follows one explicitly configured repository. It
+shows open pull requests, rolled-up CI, review decisions and check details, and
+hands only completed CI/review transitions to Mirador's Watch Log.
+
+```toml
+[[plugins]]
+id = "github-project"
+command = ["C:\\path\\to\\mirador-plugins\\.venv\\Scripts\\mirador-github.exe"]
+
+[plugins.config]
+repository = "owner/project"
+refresh_seconds = 60
+```
+
+Authentication comes from `GH_TOKEN` / `GITHUB_TOKEN`, an existing
+`gh auth login`, or a masked ephemeral form inside the panel. Credentials are
+never valid config fields and are never saved. Enable `github-project` with
+the `w` picker. See [the GitHub plugin guide](plugins/github/README.md) for
+read-only token permissions, controls, bounds, and Watch Log semantics.
+
 ### Audiobookshelf client
 
-This third plugin is deliberately useful and deliberately outside Mirador's
+The Audiobookshelf plugin is deliberately useful and deliberately outside Mirador's
 core identity. Media-service authentication, streaming formats, playback
 engines, chapters, speed controls, and sleep timers should not become Mirador
 dependencies. The external-panel boundary still lets the result look and
@@ -212,6 +241,7 @@ families in CI:
 python -m unittest discover -s sdk/python/tests -v
 python -m unittest discover -s plugins/terminal/tests -v
 python -m unittest discover -s plugins/process-watch/tests -v
+python -m unittest discover -s plugins/github/tests -v
 python -m unittest discover -s plugins/audiobookshelf/tests -v
 ```
 

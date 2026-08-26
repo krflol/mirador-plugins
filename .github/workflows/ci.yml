@@ -20,15 +20,18 @@ jobs:
       - run: python -m pip install -e ./sdk/python
       - run: python -m pip install -e ./plugins/terminal
       - run: python -m pip install -e ./plugins/process-watch
+      - run: python -m pip install -e ./plugins/github
       - run: python -m pip install -e ./plugins/audiobookshelf
       - run: python -m pip install mypy ruff
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy sdk/python/src plugins/terminal/src
       - run: mypy plugins/process-watch/src
+      - run: mypy plugins/github/src
       - run: mypy plugins/audiobookshelf/src
       - run: python -m unittest discover -s sdk/python/tests -v
       - run: python -m unittest discover -s plugins/terminal/tests -v
       - run: python -m unittest discover -s plugins/process-watch/tests -v
+      - run: python -m unittest discover -s plugins/github/tests -v
       - run: python -m unittest discover -s plugins/audiobookshelf/tests -v
-      - run: python -m compileall -q sdk/python/src plugins/terminal/src plugins/process-watch/src plugins/audiobookshelf/src
+      - run: python -m compileall -q sdk/python/src plugins/terminal/src plugins/process-watch/src plugins/github/src plugins/audiobookshelf/src
